@@ -488,7 +488,7 @@ pub fn print(report: Report) void {
     }
 }
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !u8 {
     var debug: std.heap.DebugAllocator(.{}) = .init;
     defer {
         if (debug.deinit() == .leak) {
@@ -497,7 +497,16 @@ pub fn main() !void {
         }
     }
 
-    const report = try run(debug.allocator(), 128, 20261211);
+    // How many lifetimes. The quick lane runs enough to catch a panic; the full
+    // lane runs the ten thousand the engineering instruction asks for, which
+    // is what makes the outcome spread a measurement rather than a sample.
+    var lifetimes: u32 = 128;
+    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, debug.allocator());
+    defer args.deinit();
+    _ = args.next();
+    if (args.next()) |text| lifetimes = std.fmt.parseInt(u32, text, 10) catch 128;
+
+    const report = try run(debug.allocator(), lifetimes, 20261211);
     print(report);
 
     var failed = false;
@@ -511,5 +520,5 @@ pub fn main() !void {
         std.debug.print("fuzz: a starting circumstance reached only one outcome\n", .{});
         failed = true;
     }
-    if (failed) std.process.exit(1);
+    return if (failed) 1 else 0;
 }

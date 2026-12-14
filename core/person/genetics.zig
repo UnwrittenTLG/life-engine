@@ -17,7 +17,14 @@ const appearance_spread: Fx = fixed.fromBps(1800);
 /// Aptitude regresses toward the population mean. Without this, a save drifts
 /// into dynasties of prodigies within three generations.
 const aptitude_regression: Fx = fixed.fromBps(4000);
-const aptitude_spread: Fx = fixed.fromBps(2200);
+/// How widely aptitudes vary. People are not alike, and a narrow spread
+/// collapses the forks a life is supposed to have: with everybody's hands and
+/// head equally able, nobody ever takes a trade.
+const aptitude_spread: Fx = fixed.fromBps(3600);
+/// And they are not evenly able across the board. Each person gets one or two
+/// things they are better at than the rest, which is what makes the fork at
+/// eighteen a real choice rather than a coin.
+const aptitude_tilt: Fx = fixed.fromBps(2600);
 
 /// What a household does to a child's measured aptitude, before any schooling.
 const environment_weight: Fx = fixed.fromBps(2500);
@@ -86,6 +93,12 @@ pub fn resolve(
         conditions.resources + conditions.stability + conditions.region_index,
         fixed.fromInt(3),
     );
+    // One or two things this person is better at. Drawn before the loop so
+    // the tilt is a property of the person rather than of each aptitude.
+    const tilt_roll = rng.derive(seed, subject, tick, .genetics_aptitude);
+    const strong_at = rng.below(tilt_roll, apt.len);
+    const second_at = rng.below(rng.stream(tilt_roll, 99), apt.len);
+
     for (apt, 0..) |*slot, k| {
         const h = rng.stream(rng.derive(seed, subject, tick, .genetics_aptitude), @intCast(k));
         const a: Fx = if (mi) |m| st.aptitudesOf(m)[k] else fixed.half;
@@ -93,7 +106,10 @@ pub fn resolve(
         const mid = fixed.div(a + b, fixed.fromInt(2));
         const pulled = fixed.lerp(mid, fixed.half, aptitude_regression);
         const shaped = fixed.lerp(pulled, env, environment_weight);
-        slot.* = fixed.unit(shaped + rng.nudge(h, aptitude_spread));
+        var value = shaped + rng.nudge(h, aptitude_spread);
+        if (k == strong_at) value += aptitude_tilt;
+        if (k == second_at) value += fixed.mul(aptitude_tilt, fixed.half);
+        slot.* = fixed.unit(value);
     }
 
     // Traits. Weakly inherited, widely spread.
@@ -206,6 +222,54 @@ test "resolving is deterministic and depends on the tick" {
         st.appearanceOf(st.resolve(a).?),
         again.appearanceOf(again.resolve(d).?),
     );
+}
+
+test "people are not evenly able across the board" {
+    var st = try Store.init(std.testing.allocator, 512);
+    defer st.deinit();
+
+    // Most people are noticeably better at something than at the rest of it.
+    // Without that, the fork between a trade and a classroom never happens.
+    var tilted: u32 = 0;
+    var trial: u64 = 0;
+    while (trial < 300) : (trial += 1) {
+        const person = try st.spawn(0);
+        resolve(&st, person, .{}, .{}, 4242, trial);
+        const apt = st.aptitudesOf(st.resolve(person).?);
+        var lowest: Fx = fixed.one;
+        var highest: Fx = 0;
+        for (apt) |value| {
+            lowest = @min(lowest, value);
+            highest = @max(highest, value);
+        }
+        if (highest - lowest > fixed.fromBps(2500)) tilted += 1;
+    }
+    try std.testing.expect(tilted > 240);
+}
+
+test "a hand aptitude and a head aptitude both happen" {
+    var st = try Store.init(std.testing.allocator, 512);
+    defer st.deinit();
+
+    var hands: u32 = 0;
+    var heads: u32 = 0;
+    var trial: u64 = 0;
+    while (trial < 400) : (trial += 1) {
+        const person = try st.spawn(0);
+        resolve(&st, person, .{}, .{}, 777, trial);
+        const apt = st.aptitudesOf(st.resolve(person).?);
+        const manual = apt[@intFromEnum(traits_mod.Aptitude.manual)];
+        const academic = @max(
+            apt[@intFromEnum(traits_mod.Aptitude.verbal)],
+            apt[@intFromEnum(traits_mod.Aptitude.quantitative)],
+        );
+        if (manual > academic + fixed.fromBps(500)) hands += 1;
+        if (academic > manual + fixed.fromBps(500)) heads += 1;
+    }
+    // Both forks are walked often enough to be real routes rather than
+    // curiosities.
+    try std.testing.expect(hands > 40);
+    try std.testing.expect(heads > 40);
 }
 
 test "no inherited value pins a child to an extreme" {

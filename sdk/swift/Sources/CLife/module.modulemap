@@ -1,0 +1,5 @@
+module CLife {
+    header "../../../../include/life.h"
+    link "life"
+    export *
+}

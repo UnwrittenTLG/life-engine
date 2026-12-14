@@ -1,0 +1,17 @@
+{
+  "name": "@unwritten/life-engine",
+  "version": "0.1.0",
+  "description": "A headless human life simulation, as wasm",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist", "life.wasm"],
+  "scripts": {
+    "build:engine": "cd ../.. && zig build targets",
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

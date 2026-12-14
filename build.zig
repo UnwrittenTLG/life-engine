@@ -52,6 +52,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "determinism", .source = "harness/determinism.zig", .description = "Prove a seeded lifetime replays bit for bit" },
         .{ .name = "fuzz", .source = "harness/fuzz.zig", .description = "Run random lifetimes and assert the invariants" },
         .{ .name = "bench", .source = "harness/bench.zig", .description = "Measure the hot paths against population size" },
+        .{ .name = "zeroalloc", .source = "harness/zeroalloc.zig", .description = "Prove a steady state tick allocates nothing" },
     };
 
     var runs: [harnesses.len]*std.Build.Step.Run = undefined;
@@ -62,6 +63,9 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         });
         module.addImport("core", core);
+        if (std.mem.eql(u8, entry.name, "zeroalloc")) {
+            module.addAnonymousImport("counting.zig", .{ .root_source_file = b.path("harness/counting.zig") });
+        }
         const exe = b.addExecutable(.{ .name = entry.name, .root_module = module });
         b.installArtifact(exe);
         const run = b.addRunArtifact(exe);
@@ -106,6 +110,83 @@ pub fn build(b: *std.Build) void {
     const abi_update_step = b.step("abi-update", "Record the current ABI surface as the baseline");
     abi_update_step.dependOn(&run_abi_update.step);
 
+    // Every target the engine has to compile for. A library that only builds
+    // on the machine it was written on is not a library.
+    const cross_targets = [_][]const u8{
+        "aarch64-macos",
+        "x86_64-macos",
+        "x86_64-linux-gnu",
+        "aarch64-linux-gnu",
+        "x86_64-linux-musl",
+        "aarch64-linux-musl",
+        "aarch64-ios",
+        "aarch64-linux-android",
+        "x86_64-windows-gnu",
+        "wasm32-freestanding",
+        "wasm32-wasi",
+    };
+    const targets_step = b.step("targets", "Build the static library for every target the engine ships to");
+    inline for (cross_targets) |triple| {
+        const resolved = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = triple }) catch unreachable);
+        const module = b.createModule(.{
+            .root_source_file = b.path("core/root.zig"),
+            .target = resolved,
+            .optimize = .ReleaseSafe,
+        });
+        const cross = b.addLibrary(.{
+            .name = "life-" ++ triple,
+            .linkage = .static,
+            .root_module = module,
+        });
+        targets_step.dependOn(&cross.step);
+    }
+
+    // Determinism on a second architecture. The engine is built for x86_64 and
+    // run under translation, which is a genuinely different instruction set and
+    // a genuinely different floating point unit, and is what the determinism
+    // promise is actually about.
+    const second_arch = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "x86_64-macos" }) catch unreachable);
+    const second_core = b.createModule(.{
+        .root_source_file = b.path("core/root.zig"),
+        .target = second_arch,
+        .optimize = .ReleaseSafe,
+    });
+    const second_module = b.createModule(.{
+        .root_source_file = b.path("harness/determinism.zig"),
+        .target = second_arch,
+        .optimize = .ReleaseSafe,
+    });
+    second_module.addImport("core", second_core);
+    const second_exe = b.addExecutable(.{ .name = "determinism-x86_64", .root_module = second_module });
+    const run_second = b.addRunArtifact(second_exe);
+    const second_step = b.step("determinism-second-arch", "Run the determinism gate built for a second architecture");
+    second_step.dependOn(&run_second.step);
+
+    // The licence gate. The engine has no third party code, and the gate is
+    // what keeps that true rather than the fact that nobody has added any yet.
+    const licence_module = b.createModule(.{
+        .root_source_file = b.path("tools/licence_check.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const licence_exe = b.addExecutable(.{ .name = "licence-check", .root_module = licence_module });
+    const run_licence = b.addRunArtifact(licence_exe);
+    const licence_step = b.step("licence", "Check every dependency tree for a permitted licence");
+    licence_step.dependOn(&run_licence.step);
+
+    // The content gate, as its own named step so its report is read rather
+    // than buried in the test output.
+    const content_module = b.createModule(.{
+        .root_source_file = b.path("tools/content_check.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    content_module.addImport("core", core);
+    const content_exe = b.addExecutable(.{ .name = "content-check", .root_module = content_module });
+    const run_content = b.addRunArtifact(content_exe);
+    const content_step = b.step("content", "Validate every authored bundle against its schema");
+    content_step.dependOn(&run_content.step);
+
     // The C smoke test, which is the only real proof that the shipped header
     // and the engine agree: it compiles against life.h and links the library.
     const c_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
@@ -117,16 +198,42 @@ pub fn build(b: *std.Build) void {
     const c_step = b.step("c-abi", "Compile and run a C host against the shipped header");
     c_step.dependOn(&run_c_smoke.step);
 
+    // The full fuzzer lane: ten thousand lifetimes, in a release build,
+    // because that is the number the engineering instruction asks for and a
+    // debug build would take all afternoon to reach it.
+    const full_core = b.createModule(.{
+        .root_source_file = b.path("core/root.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    const full_module = b.createModule(.{
+        .root_source_file = b.path("harness/fuzz.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    full_module.addImport("core", full_core);
+    const full_fuzz = b.addExecutable(.{ .name = "fuzz-full", .root_module = full_module });
+    const run_full_fuzz = b.addRunArtifact(full_fuzz);
+    run_full_fuzz.addArg("10000");
+    const full_fuzz_step = b.step("fuzz-full", "Run ten thousand lifetimes in a release build");
+    full_fuzz_step.dependOn(&run_full_fuzz.step);
+
     // Everything that must be green before a push, in the order that fails
     // fastest first.
     const gate = b.step("gate", "Every gate that must be green before a push");
     gate.dependOn(test_step);
     gate.dependOn(abi_step);
     gate.dependOn(c_step);
+    gate.dependOn(licence_step);
+    gate.dependOn(content_step);
+    gate.dependOn(targets_step);
+    gate.dependOn(second_step);
     gate.dependOn(&runs[1].step); // determinism
     gate.dependOn(&runs[2].step); // fuzz
     gate.dependOn(&runs[0].step); // live
     gate.dependOn(&runs[3].step); // bench
+    gate.dependOn(&runs[4].step); // zeroalloc
+    gate.dependOn(full_fuzz_step);
 }
 
 fn enforcePinnedZig(b: *std.Build) void {

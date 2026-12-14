@@ -163,12 +163,19 @@ fn statusOf(err: anyerror) Status {
     };
 }
 
+/// A freestanding wasm module has no operating system under it, so the leak
+/// checking allocator cannot be instantiated there at all: it reaches for
+/// threads and for a random source the target does not have.
+const hosted = !(builtin.target.cpu.arch.isWasm() and builtin.target.os.tag == .freestanding);
+
 /// One allocator for every world a host creates. A debug build uses the
 /// leak checking allocator so a running host reports on teardown, which is the
 /// running-scenario half of the leak gate.
-var debug_allocator: std.heap.DebugAllocator(.{}) = .init;
+const DebugAllocator = if (hosted) std.heap.DebugAllocator(.{}) else void;
+var debug_allocator: DebugAllocator = if (hosted) .init else {};
 
 fn allocator() std.mem.Allocator {
+    if (!hosted) return std.heap.wasm_allocator;
     return switch (builtin.mode) {
         .Debug, .ReleaseSafe => debug_allocator.allocator(),
         else => std.heap.smp_allocator,
@@ -179,6 +186,7 @@ fn allocator() std.mem.Allocator {
 /// assert it at teardown. Always false in a release build, where the leak
 /// checking allocator is not in play.
 pub export fn life_leak_check() bool {
+    if (!hosted) return false;
     return switch (builtin.mode) {
         .Debug, .ReleaseSafe => debug_allocator.detectLeaks() != 0,
         else => false,
