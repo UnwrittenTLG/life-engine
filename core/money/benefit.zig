@@ -253,14 +253,23 @@ pub const Package = struct {
     }
 };
 
+/// Whether a programme pays month after month, as against being asked for once
+/// when something happens. Emergency assistance is the second kind, and
+/// treating it as the first would hand a household a salary.
+pub fn recurring(p: Program) bool {
+    return p != .emergency_assistance;
+}
+
 pub fn packageFor(situation: Situation) Package {
     var out: Package = .{};
     inline for (0..Program.count) |i| {
         const program: Program = @enumFromInt(i);
-        const result = test_(program, situation);
-        if (result.eligible) {
-            out.programs |= @as(u16, 1) << @intCast(i);
-            out.monthly_cents += result.monthly_cents;
+        if (recurring(program)) {
+            const result = test_(program, situation);
+            if (result.eligible) {
+                out.programs |= @as(u16, 1) << @intCast(i);
+                out.monthly_cents += result.monthly_cents;
+            }
         }
     }
     return out;
@@ -323,6 +332,15 @@ test "retirement claimed early is permanently smaller" {
 
     const young = test_(.retirement, .{ .age_years = 55, .covered_quarters = 40 });
     try testing.expectEqual(Eligibility.Reason.not_the_right_age, young.reason);
+}
+
+test "a one off is not paid every month" {
+    try testing.expect(!recurring(.emergency_assistance));
+    try testing.expect(recurring(.nutrition));
+    const package = packageFor(.{ .income_cents = 40_000, .household_size = 2 });
+    try testing.expect(!package.has(.emergency_assistance));
+    // And it is still eligible when it is asked for directly.
+    try testing.expect(test_(.emergency_assistance, .{ .income_cents = 40_000, .household_size = 2 }).eligible);
 }
 
 test "a package collects everything a household qualifies for" {

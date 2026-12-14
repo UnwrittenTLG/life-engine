@@ -43,6 +43,9 @@ const Tag = enum(u32) {
     /// Everything the lived day touches: the book, the schooling, the work,
     /// the health, the law and the hardships.
     living = 10,
+    /// The regional markets and workplace climates, which the lived day reads
+    /// and which a restore without them would quietly diverge from.
+    regions = 11,
     _,
 };
 
@@ -318,6 +321,23 @@ pub fn write(world: *const World, gpa: std.mem.Allocator) Error![]u8 {
     {
         const at = try beginSection(w, .focus);
         try w.u64v(world.focus);
+        endSection(w, at);
+    }
+
+    {
+        const at = try beginSection(w, .regions);
+        try w.u32v(@intCast(world.markets.len));
+        for (world.markets, world.workplaces) |market, place| {
+            try w.u64v(@bitCast(market.unemployment_bps));
+            try w.fxv(market.shock);
+            try w.u16v(market.shock_months_remaining);
+            try w.fxv(place.morale);
+            try w.fxv(place.manager_fairness);
+            try w.u64v(@bitCast(place.turnover_bps));
+            try w.u8v(@intFromBool(place.under_pressure));
+            try w.u8v(@intFromBool(place.union_present));
+            try w.fxv(place.organising);
+        }
         endSection(w, at);
     }
 
@@ -638,6 +658,23 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) Error!*World {
             .focus => {
                 const w = world orelse return Error.Truncated;
                 w.focus = try s.u64v();
+            },
+            .regions => {
+                const w = world orelse return Error.Truncated;
+                const count = try s.u32v();
+                if (count > w.markets.len) return Error.CapacityExceeded;
+                var region: usize = 0;
+                while (region < count) : (region += 1) {
+                    w.markets[region].unemployment_bps = @bitCast(try s.u64v());
+                    w.markets[region].shock = try s.fxv();
+                    w.markets[region].shock_months_remaining = try s.u16v();
+                    w.workplaces[region].morale = try s.fxv();
+                    w.workplaces[region].manager_fairness = try s.fxv();
+                    w.workplaces[region].turnover_bps = @bitCast(try s.u64v());
+                    w.workplaces[region].under_pressure = (try s.u8v()) != 0;
+                    w.workplaces[region].union_present = (try s.u8v()) != 0;
+                    w.workplaces[region].organising = try s.fxv();
+                }
             },
             .living => {
                 const w = world orelse return Error.Truncated;

@@ -524,7 +524,16 @@ pub fn monthlyWageCents(
     };
 
     base = @divTrunc(base * region_bps, 5_000);
-    base = @divTrunc(base * @as(Cents, fixed.toBps(occupation.credential.wagePremium())), 10_000);
+
+    // The premium is for what a person holds beyond what the role asks for.
+    // The role's own base wage already prices the credential it requires, so
+    // applying the premium absolutely would charge for it twice.
+    const held_bps: Cents = fixed.toBps(candidate.credential.credential.wagePremium());
+    const required_bps: Cents = fixed.toBps(occupation.credential.wagePremium());
+    if (required_bps > 0) {
+        const relative = @divTrunc(held_bps * 10_000, required_bps);
+        base = @divTrunc(base * @min(@max(relative, 8_000), 13_000), 10_000);
+    }
 
     // Experience is an asset: a decade in the field is worth real money, which
     // is why a fifty year old is not simply a worse twenty year old.

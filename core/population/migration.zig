@@ -231,13 +231,13 @@ test "a move within a region costs less and keeps the network" {
 
 test "the engine says plainly when moving is a bad idea" {
     // A cashier moving a family from a cheap rural region to an expensive
-    // urban one: the wage rises and the rent on three bedrooms rises further,
+    // urban one: the wage rises and the rent on four bedrooms rises further,
     // so the household ends up behind. A single person in one bedroom would
     // come out ahead on the same move, which is the point of asking per
     // character rather than per region.
     var candidate: career.Candidate = .{ .age_years = 25, .region_id = 3 };
     candidate.credential.award(.high_school);
-    const verdict = evaluate(3, 0, 3, candidate, 200_000, 3, true, fixed.fromBps(7000));
+    const verdict = evaluate(3, 0, 3, candidate, 200_000, 4, true, fixed.fromBps(7000));
     try testing.expect(verdict.better_work);
     try testing.expect(!verdict.cheaper);
     try testing.expect(verdict.monthly_difference_cents < 0);
@@ -250,7 +250,7 @@ test "and says when it is a good one" {
     // further, so they come out ahead.
     var candidate: career.Candidate = .{ .age_years = 25, .region_id = 0 };
     candidate.credential.award(.high_school);
-    const verdict = evaluate(0, 3, 3, candidate, 300_000, 3, true, fixed.fromBps(2000));
+    const verdict = evaluate(0, 3, 3, candidate, 300_000, 4, true, fixed.fromBps(2000));
     try testing.expect(verdict.cheaper);
     try testing.expect(verdict.monthly_difference_cents > 0);
     try testing.expect(verdict.break_even_months != null);

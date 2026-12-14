@@ -156,6 +156,29 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
         apt.* = fixed.unit(apt.* + fixed.mul(institution.teaching, fixed.fromBps(120)));
     }
 
+    // Leaving without finishing. The most common reason is not the coursework:
+    // it is money, hours and what else is going on. The credits are kept,
+    // which is what makes going back at thirty two possible.
+    if (years >= 16 and education.enrolment.toward != .none) {
+        const pressure = fixed.unit(
+            fixed.mul(world.mind[idx].stress, fixed.fromBps(3500)) +
+                (if (world.book.liquid(idx) < 50_000) fixed.fromBps(3000) else 0) +
+                (if (working_hours >= 30) fixed.fromBps(2500) else 0) +
+                (if (world.progress[idx].hardship != .none) fixed.fromBps(3000) else 0) +
+                (if (!grade.passing()) fixed.fromBps(2500) else 0),
+        );
+        const grit = traits_mod.get(world.people.traitVec(idx), .conscientiousness);
+        const odds = fixed.unit(pressure - fixed.mul(grit, fixed.fromBps(4000)));
+        const h = rng.derive(world.config.seed, person, world.clock.tick, .milestone);
+        if (rng.chance(h, fixed.mul(odds, fixed.fromBps(3500)))) {
+            education.enrolment.active = false;
+            education.enrolment.left_early = true;
+            education.months_out = 0;
+            record(world, person, idx, .left_education, @intFromEnum(education.enrolment.toward), store_mod.nobody);
+            return;
+        }
+    }
+
     if (education.enrolment.complete()) {
         const awarded = education.enrolment.toward;
         if (awarded != .none) {
@@ -166,6 +189,128 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
         education.enrolment.active = false;
         education.months_out = 0;
     }
+}
+
+/// Whether to go back to school, and to what. Called every month for every
+/// adult, which is what keeps education open at any age rather than only at
+/// eighteen: a forty five year old warehouse worker gets this call too.
+pub fn considerEducation(world: *World, person: Id, idx: u32) void {
+    const education = &world.education[idx];
+    if (education.enrolment.active) return;
+
+    const years = aging.ageYears(world.people.born_minute[idx], world.clock.now);
+    if (years < 16) return;
+
+    const held = education.holdings.credential;
+
+    // Somebody who left school early finishes it first, through the
+    // equivalency, which is open admission and nearly free.
+    const wanted: credential_mod.Credential = if (!held.satisfies(.high_school))
+        .ged
+    else if (held == .high_school or held == .ged)
+        .associate
+    else if (held == .associate)
+        .bachelor
+    else if (held == .bachelor)
+        .master
+    else
+        return;
+
+    const kind: school_mod.Kind = switch (wanted) {
+        .ged => .ged_programme,
+        .associate => .community_college,
+        .bachelor => .university,
+        .master => .graduate,
+        else => return,
+    };
+
+    const institution = school_mod.defaultFor(kind, world.people.region[idx]);
+    const household = world.households.get(world.people.household[idx]);
+    const household_income: Cents = if (household) |h| h.income_cents else world.employment[idx].monthly_wage_cents;
+
+    const admission = school_mod.apply(institution, .{
+        .gpa_centis = education.transcript.gpaCentis(),
+        .test_score = education.transcript.test_score,
+        .activities = 0,
+        .credential = held,
+        .years_out = education.months_out / 12,
+        .household_income_cents = household_income,
+    }, world.config.seed, person, world.clock.tick);
+    if (!admission.admitted) return;
+
+    const employed = world.employment[idx].employed();
+    const occupation = career.byId(world.employment[idx].occupation_id);
+    const aid = school_mod.aidFor(.{
+        .cost_cents = institution.tuition_cents + institution.fees_cents,
+        .household_income_cents = household_income,
+        .household_size = if (household) |h| h.member_count else 1,
+        .gpa_centis = education.transcript.gpaCentis(),
+        .employed = employed,
+        .employer_tuition = if (occupation) |o| o.tuition_benefit else false,
+        .dependent = years < 24,
+    });
+
+    // Whether they actually go. Ambition and curiosity pull; the income gap
+    // and a household depending on them push back. Most people do not go, and
+    // the ones who do are the story.
+    const ambition = traits_mod.get(world.people.traitVec(idx), .ambition);
+    const curiosity = traits_mod.get(world.people.traitVec(idx), .curiosity);
+    const dependants: Fx = if (household) |h| fixed.mul(fixed.fromInt(h.childrenCount()), fixed.fromBps(1500)) else 0;
+    const affordable = aid.total() >= institution.tuition_cents;
+
+    var pull = fixed.unit(
+        fixed.mul(ambition, fixed.fromBps(4000)) +
+            fixed.mul(curiosity, fixed.fromBps(2500)) +
+            (if (affordable) fixed.fromBps(2500) else 0) -
+            dependants,
+    );
+    // The equivalency is the one nearly everybody who needs it will take.
+    if (wanted == .ged) pull = fixed.unit(pull + fixed.fromBps(4000));
+
+    // When, as much as whether. Most people who go, go in the few years after
+    // they finish school or after something ends a job; the rest go later and
+    // rarely, which is the returning adult the Second Chance system is for.
+    const fresh = education.months_out <= 36;
+    const after_a_shock = world.employment[idx].separation == .laid_off or
+        world.progress[idx].hardship != .none or
+        (world.employment[idx].searching and world.employment[idx].months_searching >= 3);
+    const monthly_scale: Fx = if (fresh or after_a_shock) fixed.fromBps(250) else fixed.fromBps(18);
+
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .development);
+    if (!rng.chance(h, fixed.mul(pull, monthly_scale))) return;
+
+    // The debt is real and follows them for decades.
+    if (aid.debtTaken() > 0) {
+        world.book.borrow(idx, .checking, .student_loan, aid.debtTaken());
+        record(world, person, idx, .debt_taken, @intCast(@min(aid.debtTaken(), std.math.maxInt(u32))), store_mod.nobody);
+    }
+    const out_of_pocket = @max(institution.tuition_cents + institution.fees_cents - aid.total(), 0);
+    _ = world.book.spend(idx, .checking, .tuition, out_of_pocket);
+
+    // Credit for what they already did, which is why dropping out at nineteen
+    // is not starting from nothing at thirty two.
+    const transferred = credential_mod.transferCredits(
+        education.transcript.credits_earned,
+        institution.transfer_acceptance_bps,
+        wanted.creditsRequired(),
+    );
+    const prior = credential_mod.priorLearningCredits(
+        world.employment[idx].total_experience_months,
+        world.people.aptitudesOf(idx)[@intFromEnum(traits_mod.Aptitude.verbal)],
+    );
+
+    education.enrolment = .{
+        .institution_kind = kind,
+        .region_id = world.people.region[idx],
+        .toward = wanted,
+        .credits_needed = wanted.creditsRequired(),
+        .credits_done = @min(transferred + prior, wanted.creditsRequired()),
+        .part_time = employed,
+        .teaching = institution.teaching,
+        .tuition_per_term_cents = @divTrunc(institution.tuition_cents, 3),
+        .active = true,
+    };
+    record(world, person, idx, .enrolled, @intFromEnum(kind), store_mod.nobody);
 }
 
 /// Looking for work, and finding it. The whole pipeline, once a month, which
@@ -347,13 +492,15 @@ pub fn separate(world: *World, person: Id, idx: u32, how: shift_mod.Separation) 
     const employment = &world.employment[idx];
     if (!employment.employed()) return;
 
+    // The prior wage is read before it is cleared. Taking it afterwards is how
+    // every retirement benefit ends up paying the floor.
+    world.finance[idx].prior_wage_cents = employment.monthly_wage_cents;
     employment.separation = how;
     employment.occupation_id = career.no_occupation;
     employment.monthly_wage_cents = 0;
     employment.hours_per_week = 0;
     employment.searching = true;
     employment.months_searching = 0;
-    world.finance[idx].prior_wage_cents = employment.monthly_wage_cents;
     world.pressures[idx].set(.lost_work);
 
     // Employer coverage goes with the job, which is the coupling that makes a
@@ -400,6 +547,20 @@ pub fn month(world: *World, person: Id, idx: u32) void {
         });
         const paid = world.book.spend(idx, .checking, .taxes, held);
         finance.withheld_cents += paid;
+    }
+
+    // The household's income is what its members actually earn. Leaving it at
+    // the figure it was created with is how a manager on a good wage keeps
+    // drawing assistance, so it is recomputed before anything reads it.
+    if (world.households.get(world.people.household[idx])) |h| {
+        var pooled: Cents = 0;
+        var member: u8 = 0;
+        while (member < h.member_count) : (member += 1) {
+            if (world.people.resolve(h.members[member])) |member_idx| {
+                pooled += world.employment[member_idx].monthly_wage_cents;
+            }
+        }
+        h.income_cents = @intCast(@max(pooled, 0));
     }
 
     // The household's own bills, paid by whoever is in it.
@@ -483,7 +644,7 @@ pub fn month(world: *World, person: Id, idx: u32) void {
         .children = if (household) |h| h.childrenCount() else 0,
         .region_id = world.people.region[idx],
         .age_years = @intCast(@min(years, 1000)),
-        .laid_off = employment.separation == .laid_off,
+        .laid_off = employment.separation == .laid_off and !employment.employed(),
         .covered_quarters = finance.covered_quarters,
         .prior_wage_cents = finance.prior_wage_cents,
         .liquid_assets_cents = world.book.liquid(idx),
@@ -492,7 +653,11 @@ pub fn month(world: *World, person: Id, idx: u32) void {
         .veteran = world.service[idx].discharge != .none,
     };
     if (years >= 18) {
-        const package = benefit.packageFor(situation);
+        var eligible_situation = situation;
+        // Retirement is claimed rather than granted: somebody still working
+        // has not claimed it.
+        if (employment.employed()) eligible_situation.age_years = @min(eligible_situation.age_years, 61);
+        const package = benefit.packageFor(eligible_situation);
         if (package.monthly_cents > 0) {
             world.book.earn(idx, .checking, .benefits, package.monthly_cents);
             if (package.has(.medicaid) and finance.coverage == .none) finance.coverage = .medicaid;
@@ -835,6 +1000,7 @@ pub fn advance(world: *World, minutes: u64) world_mod.TickReport {
             if (term_now != term_before) schoolTerm(world, person, idx);
             if (month_now != month_before) {
                 month(world, person, idx);
+                considerEducation(world, person, idx);
                 if (!world.employment[idx].employed()) jobSearch(world, person, idx);
             }
             if (year_now != year_before) year(world, person, idx);
@@ -922,15 +1088,16 @@ test "an adult finds work, is paid, and the book stays balanced" {
     try testing.expect(world.employment[idx].employed());
 
     var days: u32 = 0;
-    while (days < 30) : (days += 1) {
+    while (days < 70) : (days += 1) {
         // Somebody who does not eat or sleep misses their shifts and is
         // dismissed over attendance, which is the engine being right rather
         // than a test being unlucky. A worked month is a fed month.
         world.act(person, .{ .kind = .sleep }) catch {};
         world.act(person, .{ .kind = .eat }) catch {};
         world.input_len = 0;
-        workDay(world, person, idx, days);
-        _ = world.advance(calendar.minutes_per_day);
+        // Through the lived advance, so a salary arrives on its month and an
+        // hourly wage arrives on its shifts.
+        _ = advance(world, calendar.minutes_per_day);
     }
     try testing.expect(world.book.balanced(idx));
     try testing.expect(world.book.lifetime_income[idx] > 0);

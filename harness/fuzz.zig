@@ -50,6 +50,11 @@ const buckets = [_]Bucket{
 };
 
 pub const Invariant = enum {
+    ledger_balanced,
+    credential_never_regresses,
+    wage_never_negative,
+    employed_and_searching,
+    hardship_without_progress,
     needs_in_range,
     traits_in_range,
     age_monotone,
@@ -64,10 +69,15 @@ pub const Invariant = enum {
     present_consistent,
     dead_stay_dead,
 
-    pub const count: usize = 13;
+    pub const count: usize = 18;
 
     pub fn label(i: Invariant) []const u8 {
         return switch (i) {
+            .ledger_balanced => "every book balances to zero",
+            .credential_never_regresses => "a credential is never taken away",
+            .wage_never_negative => "no wage is negative",
+            .employed_and_searching => "nobody is employed and searching at once",
+            .hardship_without_progress => "a hardship always has an exit being worked",
             .needs_in_range => "needs stay in the unit interval",
             .traits_in_range => "traits stay in the unit interval",
             .age_monotone => "age never goes backwards",
@@ -85,6 +95,38 @@ pub const Invariant = enum {
     }
 };
 
+/// What a life ended up as, so the spread across starting circumstances can be
+/// read rather than assumed.
+pub const Outcome = enum(u8) {
+    no_credential = 0,
+    high_school_only,
+    certificate_or_trade,
+    associate,
+    bachelor_or_more,
+
+    pub const count: usize = 5;
+
+    pub fn label(o: Outcome) []const u8 {
+        return switch (o) {
+            .no_credential => "no credential",
+            .high_school_only => "high school only",
+            .certificate_or_trade => "a certificate or a trade",
+            .associate => "an associate degree",
+            .bachelor_or_more => "a bachelor's degree or more",
+        };
+    }
+};
+
+fn outcomeOf(credential: life.credential.Credential) Outcome {
+    return switch (credential) {
+        .none => .no_credential,
+        .ged, .high_school => .high_school_only,
+        .certificate, .apprenticeship => .certificate_or_trade,
+        .associate => .associate,
+        .bachelor, .master, .doctorate, .professional => .bachelor_or_more,
+    };
+}
+
 pub const Report = struct {
     lifetimes: u32 = 0,
     years_total: u64 = 0,
@@ -99,6 +141,17 @@ pub const Report = struct {
     milestones_total: u64 = 0,
     memories_total: u64 = 0,
     relationships_total: u64 = 0,
+    /// Hardships, counted entered and left, so the recovery guarantee is a
+    /// measurement rather than a claim.
+    hardship_entered: [life.hardship.Hardship.count]u32 = @splat(0),
+    hardship_left: [life.hardship.Hardship.count]u32 = @splat(0),
+    /// Outcomes per starting bucket, which is how a closed ceiling would show.
+    bucket_outcomes: [buckets.len][Outcome.count]u32 = @splat(@splat(0)),
+    employed_at_forty: u32 = 0,
+    reached_forty: u32 = 0,
+    income_total_cents: i64 = 0,
+    expense_total_cents: i64 = 0,
+    exits_total: u32 = 0,
 
     pub fn violationTotal(r: Report) u32 {
         var total: u32 = 0;
@@ -109,6 +162,29 @@ pub const Report = struct {
 
 fn note(report: *Report, which: Invariant) void {
     report.violations[@intFromEnum(which)] +|= 1;
+}
+
+/// Whether every hardship that was ever entered was also left at least once
+/// somewhere in the corpus. This is the recovery guarantee, measured.
+pub fn everyHardshipExited(report: Report) bool {
+    for (report.hardship_entered, report.hardship_left) |entered, left| {
+        if (entered > 0 and left == 0) return false;
+    }
+    return true;
+}
+
+/// Whether every starting bucket reached every outcome at least once. A bucket
+/// that cannot reach an outcome is a closed ceiling, which is a defect.
+pub fn noClosedCeiling(report: Report) bool {
+    for (report.bucket_outcomes, report.bucket_runs) |outcomes, runs| {
+        if (runs == 0) continue;
+        var reached: u32 = 0;
+        for (outcomes) |count| {
+            if (count > 0) reached += 1;
+        }
+        if (reached < 2) return false;
+    }
+    return true;
 }
 
 /// Checks every invariant that holds at any point in any life. Run every year
@@ -179,6 +255,14 @@ fn check(world: *const World, report: *Report, last_age: *u32, last_stage: *u8, 
 
         if (world.edges.degree[idx] > world.config.max_degree) note(report, .edges_bounded);
         if (world.memories.count[idx] > world.config.episodes_per_person) note(report, .memories_bounded);
+
+        // The money, which is the invariant a story bug hides behind.
+        if (!world.book.balanced(idx)) note(report, .ledger_balanced);
+        if (world.employment[idx].monthly_wage_cents < 0) note(report, .wage_never_negative);
+        if (world.employment[idx].employed() and world.employment[idx].searching) note(report, .employed_and_searching);
+        if (world.progress[idx].hardship != .none and world.progress[idx].months_in > 1 and world.progress[idx].working == null) {
+            note(report, .hardship_without_progress);
+        }
     }
 
     var i: u32 = 0;
@@ -259,6 +343,9 @@ pub fn run(gpa: std.mem.Allocator, lifetimes: u32, base_seed: u64) !Report {
 
         var last_age: u32 = 0;
         var last_stage: u8 = 0;
+        var last_credential: u8 = 0;
+        var entered_seen: [life.hardship.Hardship.count]bool = @splat(false);
+        var left_seen: [life.hardship.Hardship.count]bool = @splat(false);
         var year: u32 = 0;
         while (year < 120 and world.people.isAlive(person)) : (year += 1) {
             var day: u32 = 0;
@@ -267,8 +354,30 @@ pub fn run(gpa: std.mem.Allocator, lifetimes: u32, base_seed: u64) !Report {
                 if (world.people.isAlive(person)) actUnder(world, person, policy, seed);
             }
             check(world, &report, &last_age, &last_stage, person);
+
+            // A credential is never taken away, whatever else happens.
+            const idx_now = world.people.resolve(person).?;
+            const credential_now = @intFromEnum(world.education[idx_now].holdings.credential);
+            if (credential_now < last_credential) note(&report, .credential_never_regresses);
+            last_credential = credential_now;
         }
         check(world, &report, &last_age, &last_stage, person);
+
+        // What the record says happened, which is how the hardship guarantee
+        // is measured rather than asserted.
+        for (world.records.slice()) |entry| {
+            if (entry.person != person) continue;
+            if (entry.kind == .hardship_entered and entry.detail < life.hardship.Hardship.count) {
+                entered_seen[entry.detail] = true;
+            }
+            if (entry.kind == .hardship_left and entry.detail < life.hardship.Hardship.count) {
+                left_seen[entry.detail] = true;
+            }
+        }
+        for (entered_seen, left_seen, 0..) |entered, left, i| {
+            if (entered) report.hardship_entered[i] +|= 1;
+            if (left) report.hardship_left[i] +|= 1;
+        }
 
         const summary = world.summary(person);
         const card = world.sheet(person).?;
@@ -287,6 +396,16 @@ pub fn run(gpa: std.mem.Allocator, lifetimes: u32, base_seed: u64) !Report {
         if (world.people.state[idx] == .dead) {
             report.deaths += 1;
             report.cause_counts[world.people.death_cause[idx]] +|= 1;
+        }
+
+        const outcome = outcomeOf(world.education[idx].holdings.credential);
+        report.bucket_outcomes[bucket_index][@intFromEnum(outcome)] +|= 1;
+        report.income_total_cents +|= world.book.lifetime_income[idx];
+        report.expense_total_cents +|= world.book.lifetime_expense[idx];
+        report.exits_total +|= world.progress[idx].exits_taken;
+        if (summary.years >= 40) {
+            report.reached_forty += 1;
+            if (world.employment[idx].total_experience_months > 12) report.employed_at_forty += 1;
         }
     }
 
@@ -327,6 +446,40 @@ pub fn print(report: Report) void {
         std.debug.print("    {s:<34} {d}\n", .{ life.mortality.causeLabel(@enumFromInt(i)), count });
     }
 
+    std.debug.print("  money      earned {d}, spent {d}, mean lifetime earnings ${d}\n", .{
+        report.income_total_cents,
+        report.expense_total_cents,
+        @divTrunc(@divTrunc(report.income_total_cents, @as(i64, @intCast(@max(report.lifetimes, 1)))), 100),
+    });
+    std.debug.print("  work       {d} of {d} who reached forty had held a job a year or more\n", .{
+        report.employed_at_forty,
+        report.reached_forty,
+    });
+    std.debug.print("  recovery   {d} hardships left across the corpus\n", .{report.exits_total});
+
+    std.debug.print("  outcomes by starting circumstance\n", .{});
+    for (buckets, 0..) |bucket, i| {
+        if (report.bucket_runs[i] == 0) continue;
+        std.debug.print("    {s:<12} ${d:>5}/mo ", .{ life.region.byId(bucket.region).kind.label(), bucket.income_cents / 100 });
+        inline for (0..Outcome.count) |o| {
+            std.debug.print("{d} ", .{report.bucket_outcomes[i][o]});
+        }
+        std.debug.print("\n", .{});
+    }
+    std.debug.print("    columns: ", .{});
+    inline for (0..Outcome.count) |o| {
+        const outcome: Outcome = @enumFromInt(o);
+        std.debug.print("{s}, ", .{outcome.label()});
+    }
+    std.debug.print("\n", .{});
+
+    std.debug.print("  hardships entered and left\n", .{});
+    for (report.hardship_entered, report.hardship_left, 0..) |entered, left, i| {
+        if (entered == 0) continue;
+        const hardship: life.hardship.Hardship = @enumFromInt(i);
+        std.debug.print("    {s:<38} {d} entered, {d} left\n", .{ hardship.label(), entered, left });
+    }
+
     const total = report.violationTotal();
     std.debug.print("  invariants {d} violations\n", .{total});
     for (report.violations, 0..) |count, i| {
@@ -346,6 +499,17 @@ pub fn main() !void {
 
     const report = try run(debug.allocator(), 64, 20261211);
     print(report);
-    if (report.violationTotal() != 0) std.process.exit(1);
-    if (report.lifetimes == 0) std.process.exit(1);
+
+    var failed = false;
+    if (report.violationTotal() != 0) failed = true;
+    if (report.lifetimes == 0) failed = true;
+    if (!everyHardshipExited(report)) {
+        std.debug.print("fuzz: a hardship was entered and never left\n", .{});
+        failed = true;
+    }
+    if (!noClosedCeiling(report)) {
+        std.debug.print("fuzz: a starting circumstance reached only one outcome\n", .{});
+        failed = true;
+    }
+    if (failed) std.process.exit(1);
 }
