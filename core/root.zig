@@ -19,6 +19,11 @@ pub const timeline = @import("timeline/timeline.zig");
 pub const region = @import("population/region.zig");
 pub const world = @import("world/world.zig");
 pub const snapshot = @import("persist/snapshot.zig");
+pub const ledger = @import("money/ledger.zig");
+pub const tax = @import("money/tax.zig");
+pub const credit = @import("money/credit.zig");
+pub const benefit = @import("money/benefit.zig");
+pub const housing = @import("money/housing.zig");
 pub const abi = @import("abi/abi.zig");
 
 test {
@@ -41,10 +46,20 @@ test {
     _ = @import("population/region.zig");
     _ = @import("world/world.zig");
     _ = @import("persist/snapshot.zig");
+    _ = @import("money/ledger.zig");
+    _ = @import("money/tax.zig");
+    _ = @import("money/credit.zig");
+    _ = @import("money/benefit.zig");
+    _ = @import("money/housing.zig");
     _ = @import("abi/abi.zig");
 }
 
 // The exports are referenced from the root so the static library carries them.
 comptime {
+    _ = @import("money/ledger.zig");
+    _ = @import("money/tax.zig");
+    _ = @import("money/credit.zig");
+    _ = @import("money/benefit.zig");
+    _ = @import("money/housing.zig");
     _ = @import("abi/abi.zig");
 }
