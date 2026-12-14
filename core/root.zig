@@ -34,6 +34,10 @@ pub const workplace = @import("work/workplace.zig");
 pub const health = @import("health/health.zig");
 pub const care = @import("health/care.zig");
 pub const mind = @import("health/mind.zig");
+pub const justice = @import("civic/justice.zig");
+pub const government = @import("civic/government.zig");
+pub const military = @import("civic/military.zig");
+pub const hardship = @import("event/hardship.zig");
 pub const abi = @import("abi/abi.zig");
 
 test {
@@ -71,6 +75,10 @@ test {
     _ = @import("health/health.zig");
     _ = @import("health/care.zig");
     _ = @import("health/mind.zig");
+    _ = @import("civic/justice.zig");
+    _ = @import("civic/government.zig");
+    _ = @import("civic/military.zig");
+    _ = @import("event/hardship.zig");
     _ = @import("abi/abi.zig");
 }
 
@@ -91,5 +99,9 @@ comptime {
     _ = @import("health/health.zig");
     _ = @import("health/care.zig");
     _ = @import("health/mind.zig");
+    _ = @import("civic/justice.zig");
+    _ = @import("civic/government.zig");
+    _ = @import("civic/military.zig");
+    _ = @import("event/hardship.zig");
     _ = @import("abi/abi.zig");
 }
