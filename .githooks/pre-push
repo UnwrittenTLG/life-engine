@@ -1,0 +1,26 @@
+#!/bin/sh
+# Nothing leaves this machine that has not been through the gate. A red gate is
+# diagnosed to root cause rather than pushed past.
+set -e
+
+cd "$(git rev-parse --show-toplevel)"
+
+if [ "$(zig version)" != "$(cat .zigversion)" ]; then
+  echo "pre-push: zig is $(zig version), the pin is $(cat .zigversion)"
+  exit 1
+fi
+
+# The source tracked gate, both directions: no build output in history, and no
+# owned source hidden by an ignore.
+if git ls-files | grep -qE '^(zig-out|\.zig-cache)/'; then
+  echo "pre-push: build output is tracked"
+  exit 1
+fi
+for tree in core harness tools include tests sdk; do
+  if [ -d "$tree" ] && [ -z "$(git ls-files "$tree")" ]; then
+    echo "pre-push: $tree holds no tracked files, so an ignore is eating source"
+    exit 1
+  fi
+done
+
+zig build gate

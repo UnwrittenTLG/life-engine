@@ -53,6 +53,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "fuzz", .source = "harness/fuzz.zig", .description = "Run random lifetimes and assert the invariants" },
         .{ .name = "bench", .source = "harness/bench.zig", .description = "Measure the hot paths against population size" },
         .{ .name = "zeroalloc", .source = "harness/zeroalloc.zig", .description = "Prove a steady state tick allocates nothing" },
+        .{ .name = "leak", .source = "harness/leak.zig", .description = "Run the real scenarios under a leak checking allocator" },
     };
 
     var runs: [harnesses.len]*std.Build.Step.Run = undefined;
@@ -233,6 +234,7 @@ pub fn build(b: *std.Build) void {
     gate.dependOn(&runs[0].step); // live
     gate.dependOn(&runs[3].step); // bench
     gate.dependOn(&runs[4].step); // zeroalloc
+    gate.dependOn(&runs[5].step); // leak
     gate.dependOn(full_fuzz_step);
 }
 

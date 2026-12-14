@@ -1,0 +1,78 @@
+name: gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  gate:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned zig
+        run: |
+          version=$(cat .zigversion)
+          curl -fsSL "https://ziglang.org/download/${version}/zig-macos-aarch64-${version}.tar.xz" -o zig.tar.xz
+          tar -xf zig.tar.xz
+          echo "$PWD/zig-macos-aarch64-${version}" >> "$GITHUB_PATH"
+
+      - name: The toolchain is the pinned one
+        run: |
+          test "$(zig version)" = "$(cat .zigversion)"
+
+      - name: Unit tests under the leak checking allocator
+        run: zig build test
+
+      - name: The ABI against the header and the baseline
+        run: zig build abi
+
+      - name: A C host compiled against the shipped header
+        run: zig build c-abi
+
+      - name: Every dependency tree carries a permitted licence
+        run: zig build licence
+
+      - name: Every authored bundle satisfies its schema
+        run: zig build content
+
+      - name: Every target the engine ships to
+        run: zig build targets
+
+      - name: A seeded lifetime replays bit identical
+        run: zig build determinism
+
+      - name: And on a second architecture
+        run: zig build determinism-second-arch
+
+      - name: A steady state tick allocates nothing
+        run: zig build zeroalloc
+
+      - name: The hot paths against population size
+        run: zig build bench
+
+      - name: One life, birth to death
+        run: zig build live
+
+      - name: Ten thousand lifetimes
+        run: zig build fuzz-full
+
+  cold:
+    # The warm cache that hides a compile error is the known failure mode, so a
+    # scheduled lane rebuilds everything from nothing.
+    if: github.event_name == 'push'
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the pinned zig
+        run: |
+          version=$(cat .zigversion)
+          curl -fsSL "https://ziglang.org/download/${version}/zig-macos-aarch64-${version}.tar.xz" -o zig.tar.xz
+          tar -xf zig.tar.xz
+          echo "$PWD/zig-macos-aarch64-${version}" >> "$GITHUB_PATH"
+      - name: Build everything cold
+        run: |
+          rm -rf .zig-cache
+          zig build targets
+          zig build test

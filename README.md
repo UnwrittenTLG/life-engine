@@ -98,15 +98,27 @@ owns the file.
 Zig 0.17.1, pinned in `.zigversion` and `build.zig.zon` and nowhere else.
 
 ```
-zig build gate          every gate below, in the order that fails fastest
-zig build test          unit tests under the leak checking allocator
-zig build abi           the header against the engine and the baseline
-zig build c-abi         a C host compiled against the shipped header
-zig build determinism   a seeded lifetime, replayed and restored
-zig build fuzz          random lifetimes with the invariants asserted
-zig build live          one life, birth to death, printed
-zig build bench         the hot paths measured against population size
+zig build gate                      every gate below, in the order that fails fastest
+zig build test                      unit tests under the leak checking allocator
+zig build abi                       the header against the engine and the baseline
+zig build c-abi                     a C host compiled against the shipped header
+zig build licence                   every dependency tree carries a permitted licence
+zig build content                   every authored bundle satisfies its schema
+zig build targets                   the library for every target the engine ships to
+zig build determinism               a seeded lifetime, replayed and restored
+zig build determinism-second-arch   the same gate built for a second architecture
+zig build zeroalloc                 a steady state tick allocates nothing
+zig build leak                      the real scenarios under a leak checking allocator
+zig build bench                     the hot paths measured against population size
+zig build live                      one life, birth to death, printed
+zig build fuzz                      a quick lane of random lifetimes
+zig build fuzz-full                 ten thousand lifetimes in a release build
 ```
+
+Eleven targets build: macOS and iOS on arm64, macOS on x86_64, Linux on arm64
+and x86_64 in both glibc and musl, Windows, Android, and wasm32 freestanding
+and wasi. The determinism gate runs on two architectures and both answer with
+the same digest.
 
 A ninety year life runs headless in 17 ms in a release build, which is what
 makes ten thousand lifetimes a test rather than an overnight job.
@@ -118,6 +130,11 @@ every hardship entered is also left somewhere in the corpus, and that no
 starting circumstance reaches only one outcome. Its report is also the design
 document: it prints the outcome spread per starting circumstance, which is the
 only honest way to defend the claim that nothing is predetermined.
+
+## The SDKs
+
+One core, one frozen ABI, thin bindings over it. A host in Swift, Kotlin or
+TypeScript runs the simulation with no Zig toolchain. See [sdk/](sdk/).
 
 ## Using it
 
@@ -172,8 +189,10 @@ checked by `zig build determinism` rather than assumed.
 core/        the engine: time, randomness, people, social, household, money,
              school, work, health, civic, event, dialogue, timeline,
              population, content, world, persistence, the ABI
-harness/     what proves it: live, determinism, fuzz, bench
-tools/       the life command and the ABI gate
+harness/     what proves it: live, determinism, fuzz, bench, zeroalloc, leak
+tools/       the life command and the ABI, licence and content gates
 include/     life.h, the frozen C ABI
+docs/        API.md, the tracked operation contract the ABI gate enforces
+sdk/         c, swift, kotlin and ts bindings over the one ABI
 tests/       a C host compiled against the shipped header
 ```
