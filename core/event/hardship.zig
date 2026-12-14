@@ -351,10 +351,10 @@ fn row(
 
 pub const table = [_]Definition{
     row(.job_loss, &.{ .lost_work, .no_savings_buffer, .regional_shock, .record_in_the_way }, 2, &.{ .unemployment_benefit, .new_job, .retraining, .relocation, .gig_work, .household_support }, .housing_instability, 9, false),
-    row(.housing_instability, &.{ .housing_cost_burden, .income_below_costs, .no_savings_buffer, .lost_work, .no_support_network }, 3, &.{ .emergency_assistance, .roommate_share, .household_support, .income_recovery, .relocation, .subsidised_unit }, .living_in_a_vehicle, 8, false),
-    row(.living_in_a_vehicle, &.{ .housing_cost_burden, .no_savings_buffer, .lost_work, .no_support_network, .record_in_the_way }, 3, &.{ .emergency_assistance, .rapid_rehousing, .roommate_share, .income_recovery, .relocation, .shelter_programme }, .unsheltered, 10, true),
-    row(.unsheltered, &.{ .housing_cost_burden, .no_support_network, .no_savings_buffer, .health_event, .record_in_the_way }, 3, &.{ .shelter_programme, .emergency_assistance, .rapid_rehousing, .outreach_contact, .document_replacement, .housing_voucher }, .none, 0, true),
-    row(.bankruptcy, &.{ .debt_service_burden, .income_below_costs, .lost_work, .health_event }, 2, &.{ .debt_discharge, .debt_restructuring, .payment_plan, .rebuilt_credit }, .none, 0, false),
+    row(.housing_instability, &.{ .housing_cost_burden, .income_below_costs, .no_savings_buffer, .lost_work, .no_support_network }, 5, &.{ .emergency_assistance, .roommate_share, .household_support, .income_recovery, .relocation, .subsidised_unit }, .living_in_a_vehicle, 14, false),
+    row(.living_in_a_vehicle, &.{ .housing_cost_burden, .no_savings_buffer, .lost_work, .no_support_network, .record_in_the_way }, 4, &.{ .emergency_assistance, .rapid_rehousing, .roommate_share, .income_recovery, .relocation, .shelter_programme }, .unsheltered, 18, true),
+    row(.unsheltered, &.{ .housing_cost_burden, .no_support_network, .no_savings_buffer, .health_event, .record_in_the_way }, 4, &.{ .shelter_programme, .emergency_assistance, .rapid_rehousing, .outreach_contact, .document_replacement, .housing_voucher }, .none, 0, true),
+    row(.bankruptcy, &.{ .debt_service_burden, .income_below_costs, .lost_work, .health_event, .no_savings_buffer }, 4, &.{ .debt_discharge, .debt_restructuring, .payment_plan, .rebuilt_credit }, .none, 0, false),
     row(.medical_debt, &.{ .health_event, .no_insurance, .income_below_costs, .no_savings_buffer }, 2, &.{ .charity_care, .bill_negotiation, .payment_plan, .assistance_programme, .debt_discharge }, .bankruptcy, 24, false),
     row(.divorce, &.{ .relationship_breakdown, .sustained_stress, .income_below_costs, .substance_availability }, 2, &.{ .settlement, .co_parenting, .counselling, .independence, .household_support, .legal_remedy }, .housing_instability, 12, false),
     row(.incarceration, &.{ .legal_event, .record_in_the_way, .no_support_network, .substance_availability }, 2, &.{ .sentence_completion, .parole, .reentry_programme, .expungement, .employer_who_hires_records, .retraining }, .none, 0, true),
@@ -635,6 +635,12 @@ test "one pressure is not enough for the states that compound" {
     pressures.set(.income_below_costs);
     try testing.expect(!entryMet(.housing_instability, pressures));
     pressures.set(.no_savings_buffer);
+    try testing.expect(!entryMet(.housing_instability, pressures));
+    pressures.set(.lost_work);
+    try testing.expect(!entryMet(.housing_instability, pressures));
+    // Everything at once is what it takes, which is what keeps the share of
+    // lives that lose their housing near the share that actually does.
+    pressures.set(.no_support_network);
     try testing.expect(entryMet(.housing_instability, pressures));
 }
 

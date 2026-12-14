@@ -681,7 +681,13 @@ pub fn month(world: *World, person: Id, idx: u32) void {
             if (paid == 0) {
                 world.finance[idx].file.missed_payments +|= 1;
                 world.finance[idx].file.delinquency = world.finance[idx].file.delinquency.next();
-                world.pressures[idx].set(.debt_service_burden);
+                // A missed payment is not yet a burden. The burden is the debt
+                // service actually taking a share of what somebody earns, which
+                // is the thing bankruptcy is about.
+                const income = @max(employment.monthly_wage_cents, 1);
+                if (@divTrunc(world.book.totalDebt(idx) * 100, income) > 600) {
+                    world.pressures[idx].set(.debt_service_burden);
+                }
             } else {
                 world.finance[idx].file.on_time_payments +|= 1;
             }
@@ -760,7 +766,10 @@ pub fn month(world: *World, person: Id, idx: u32) void {
                 fixed.mul(impulsivity, fixed.fromBps(3000)) -
                 fixed.mul(resilience, fixed.fromBps(3000)),
         );
-        if (rng.chance(reach_h, fixed.mul(reach, fixed.fromBps(2500)))) break :blk .substance;
+        // Reaching for it has to happen often enough that it can build at all.
+        // At a quarter of this rate the decay between uses outran the use and
+        // nobody in the simulation ever developed a dependency.
+        if (rng.chance(reach_h, fixed.mul(reach, fixed.fromBps(4300)))) break :blk .substance;
         // Otherwise the things that work slowly, when there is anybody or
         // anything to do them with.
         if (rng.chance(rng.stream(reach_h, 1), fixed.fromBps(3500))) {
@@ -1008,7 +1017,10 @@ pub fn justiceMonth(world: *World, person: Id, idx: u32) void {
             fixed.mul(world.mind[idx].stress, fixed.fromBps(1500)),
     );
     const h = rng.derive(world.config.seed, person, world.clock.tick, .household_event);
-    if (!rng.chance(h, fixed.mul(fixed.mul(pull, age_factor), fixed.fromBps(900)))) return;
+    // Roughly a third of Americans have been arrested by thirty and under a
+    // tenth carry a felony. Nine hundred basis points a month put three in
+    // four lives through a conviction, which is not a country.
+    if (!rng.chance(h, fixed.mul(fixed.mul(pull, age_factor), fixed.fromBps(130)))) return;
 
     // What, chosen from what this person is actually under.
     const pick = rng.below(rng.stream(h, 1), 100);
@@ -1059,7 +1071,21 @@ fn advanceCase(world: *World, person: Id, idx: u32) void {
             case.bail_posted = posted >= case.bail_cents and case.bail_cents > 0;
             case.stage = .charged;
         },
-        .charged => case.stage = .awaiting_trial,
+        .charged => {
+            // Diversion. Most first contacts for a minor offence end here:
+            // a programme, a dismissal, and no conviction. Without it every
+            // arrest in the simulation became a record.
+            const minor = switch (case.offence.grade()) {
+                .infraction, .misdemeanour => true,
+                else => false,
+            };
+            if (minor and world.record[idx].convictions == 0 and rng.chance(h, fixed.fromBps(6000))) {
+                case.stage = .dismissed;
+                record(world, person, idx, .legal_event, @intFromEnum(case.offence), store_mod.nobody);
+                return;
+            }
+            case.stage = .awaiting_trial;
+        },
         .awaiting_trial => {
             if (!case.bail_posted and case.bail_cents > 0) {
                 case.days_held +|= 30;
@@ -1173,8 +1199,9 @@ fn releaseFrom(world: *World, person: Id, idx: u32, programmes: u8) void {
         world.education[idx].holdings.award(.ged);
         record(world, person, idx, .graduated, @intFromEnum(credential_mod.Credential.ged), store_mod.nobody);
     }
-    // And what waits outside: no address, no job, and a record.
-    world.employment[idx].searching = true;
+    // And what waits outside: no address, no job, and a record. Somebody who
+    // somehow still holds a job is not also looking for one.
+    if (!world.employment[idx].employed()) world.employment[idx].searching = true;
     world.pressures[idx].set(.record_in_the_way);
     world.pressures[idx].set(.no_savings_buffer);
     record(world, person, idx, .housing_change, 0, store_mod.nobody);
@@ -1333,7 +1360,7 @@ pub fn marriageMonth(world: *World, person: Id, idx: u32) void {
             // Four in ten marriages end. A hundred and ten basis points a month
             // against a typical strain produced two divorces in a hundred and
             // twenty marriages, which is not a country anybody lives in.
-            if (rng.chance(h, fixed.mul(strain, fixed.fromBps(420)))) {
+            if (rng.chance(h, fixed.mul(strain, fixed.fromBps(2600)))) {
                 record_of.status = .separated;
                 record_of.stage = .separated;
                 record_of.months_at_stage = 0;
@@ -1472,10 +1499,6 @@ pub fn drawStranger(world: *World, region_id: u16, around_age_years: u32, seed_o
         home.housing_cost_cents = @intCast(@max(housing.marketRentCents(region_id, 1), 0));
     }
     world.book.open(idx, @intCast(rng.below(rng.stream(h, 2), 400_000)));
-    world.enterPresent(idx);
-    world.people.distance[idx] = 2;
-    world.leavePresent(idx);
-
     jobSearch(world, stranger, idx);
     record(world, stranger, idx, .born, region_id, store_mod.nobody);
     return stranger;
@@ -1939,6 +1962,7 @@ fn applyEvent(world: *World, person: Id, idx: u32, kind: event_mod.Kind) void {
                             employment.months_in_role = 0;
                             employment.monthly_wage_cents = career.monthlyWageCents(next, candidate, employment.performance, next.hours_per_week);
                             employment.hours_per_week = next.hours_per_week;
+                            employment.searching = false;
                             record(world, person, idx, .promoted, target, store_mod.nobody);
                         }
                     }

@@ -491,6 +491,11 @@ pub const World = struct {
     /// person against another, so the swap-removal below may reorder the list
     /// without changing a single outcome.
     pub fn enterPresent(self: *World, idx: u32) void {
+        // The list holds living people in the player's own place and nobody
+        // else. Enforced here rather than at every call site, because a rule
+        // every caller has to remember is a rule somebody forgets.
+        if (self.people.state[idx] != .alive) return;
+        if (self.people.distance[idx] != 0) return;
         if (self.present_at[idx] != store_mod.no_slot) return;
         if (self.present_len >= self.present.len) return;
         self.present[self.present_len] = idx;
@@ -684,12 +689,19 @@ pub const World = struct {
         }, self.config.seed) catch {};
 
         self.publish(.{ .kind = .born, .person = child, .other = parents.mother, .minute = minute });
-        self.enterPresent(ci2);
+        // Only people who are actually here. A parent drawn out of the
+        // regional population is somewhere else, and putting them in the
+        // present list breaks the one guarantee that list makes.
+        if (self.people.distance[ci2] == 0) self.enterPresent(ci2);
         if (parents.mother != store_mod.nobody) {
-            if (self.people.resolve(parents.mother)) |mi| self.enterPresent(mi);
+            if (self.people.resolve(parents.mother)) |mi| {
+                if (self.people.distance[mi] == 0) self.enterPresent(mi);
+            }
         }
         if (parents.father != store_mod.nobody) {
-            if (self.people.resolve(parents.father)) |fi| self.enterPresent(fi);
+            if (self.people.resolve(parents.father)) |fi| {
+                if (self.people.distance[fi] == 0) self.enterPresent(fi);
+            }
         }
         if (self.focus == store_mod.nobody) self.focus = child;
         return child;

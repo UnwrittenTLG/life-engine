@@ -217,6 +217,9 @@ pub const Marriage = struct {
     legal_cost_cents: Cents = 0,
 
     pub fn yearsMarried(m: Marriage, now: u64) u32 {
+        // Nobody has been married since the epoch. A marriage that never began
+        // is nought years long, not a hundred and forty five.
+        if (m.began_minute == 0) return 0;
         const calendar = @import("../time/calendar.zig");
         const end = if (m.ended_minute > 0) m.ended_minute else now;
         return calendar.yearsBetween(m.began_minute, end);
@@ -429,6 +432,11 @@ test "every status, grounds, stage and custody shape is named" {
     inline for (0..9) |i| try testing.expect(Stage.label(@enumFromInt(i)).len > 0);
     inline for (0..Custody.count) |i| try testing.expect(Custody.label(@enumFromInt(i)).len > 0);
     inline for (0..6) |i| try testing.expect(Enforcement.label(@enumFromInt(i)).len > 0);
+}
+
+test "a marriage that never began is nought years long" {
+    const never: Marriage = .{};
+    try testing.expectEqual(@as(u32, 0), never.yearsMarried(80_000_000));
 }
 
 test "a divorce runs through its stages and a contested one is slower" {

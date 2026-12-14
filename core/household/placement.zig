@@ -215,7 +215,7 @@ pub fn removalReason(risk: Risk, seed: u64, subject: u64, tick: u64) Reason {
 
     const h = rng.derive(seed, subject, tick, .household_event);
     const odds = fixed.unit(
-        fixed.mul(fixed.fromInt(pressures), fixed.fromBps(900)) -
+        fixed.mul(fixed.fromInt(pressures), fixed.fromBps(1400)) -
             fixed.mul(risk.family_support, fixed.fromBps(2500)),
     );
     if (!rng.chance(h, fixed.mul(odds, fixed.fromBps(2000)))) return .none;

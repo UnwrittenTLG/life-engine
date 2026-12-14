@@ -187,6 +187,63 @@ fn printMap(world: *const World, person: life.store.Id) void {
     if (n == 0) std.debug.print("    nothing, which is a defect\n", .{});
 }
 
+fn printFamily(world: *const World, person: life.store.Id) void {
+    var family: life.abi.FamilyView = .{};
+    if (life.abi.life_person_family(world, person, &family) != .ok) return;
+    std.debug.print("  family\n    {s}", .{std.mem.span(life.abi.life_marital_label(family.status))});
+    if (family.years_married > 0) std.debug.print(", {d} years", .{family.years_married});
+    if (family.spouse != 0) std.debug.print(", met at {s}", .{std.mem.span(life.abi.life_meeting_label(family.met_at))});
+    std.debug.print("\n", .{});
+    if (family.children_total > 0) {
+        std.debug.print("    {d} children, {d} under eighteen\n", .{ family.children_total, family.children_under_eighteen });
+    }
+    if (family.child_support_cents > 0 or family.arrears_cents > 0) {
+        std.debug.print("    child support ${d} a month, {s}", .{
+            @divTrunc(family.child_support_cents, 100),
+            std.mem.span(life.abi.life_custody_label(family.custody)),
+        });
+        if (family.arrears_cents > 0) std.debug.print(", ${d} behind", .{@divTrunc(family.arrears_cents, 100)});
+        if (family.enforced != 0) std.debug.print(", being enforced", .{});
+        std.debug.print("\n", .{});
+    }
+    if (family.ended_minute > 0) {
+        std.debug.print("    it ended over {s}\n", .{std.mem.span(life.abi.life_grounds_label(family.grounds))});
+    }
+}
+
+fn printStanding(world: *const World, person: life.store.Id) void {
+    var standing: life.abi.StandingView = .{};
+    if (life.abi.life_person_standing(world, person, &standing) != .ok) return;
+    std.debug.print("  how they are spoken of\n", .{});
+    var i: u8 = 0;
+    while (i < 8) : (i += 1) {
+        std.debug.print("    {s:<16} {d:>3}%\n", .{
+            std.mem.span(life.abi.life_circle_label(i)),
+            bps(standing.value[i]),
+        });
+    }
+}
+
+fn printCare(world: *const World, person: life.store.Id) void {
+    var placement: life.abi.PlacementView = .{};
+    if (life.abi.life_person_placement(world, person, &placement) != .ok) return;
+    if (placement.months_in_care == 0) return;
+    std.debug.print("  a childhood in care\n    {s}, {s}, {d} placements over {d} months\n", .{
+        std.mem.span(life.abi.life_placement_label(placement.kind)),
+        std.mem.span(life.abi.life_care_reason_label(placement.reason)),
+        placement.placements,
+        placement.months_in_care,
+    });
+    std.debug.print("    leaving care: {d}% without housing in a year, {d}% with a credential\n", .{
+        @divTrunc(placement.homeless_within_a_year_bps, 100),
+        @divTrunc(placement.has_credential_bps, 100),
+    });
+    var i: u8 = 0;
+    while (i < placement.support_count) : (i += 1) {
+        std.debug.print("      {s}\n", .{std.mem.span(life.abi.life_care_support_label(placement.supports[i]))});
+    }
+}
+
 fn printSheet(world: *const World, person: life.store.Id) void {
     const card = world.sheet(person) orelse {
         std.debug.print("no such person\n", .{});
@@ -237,7 +294,10 @@ fn printSheet(world: *const World, person: life.store.Id) void {
     printWork(world, person);
     printEducation(world, person);
     printHealth(world, person);
+    printFamily(world, person);
+    printCare(world, person);
     printHardship(world, person);
+    printStanding(world, person);
 }
 
 pub fn main(init: std.process.Init) !u8 {

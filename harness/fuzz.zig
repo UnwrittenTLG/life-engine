@@ -427,8 +427,15 @@ pub fn run(gpa: std.mem.Allocator, lifetimes: u32, base_seed: u64) !Report {
         if (world.placement[idx].months_in_care > 0) report.in_care_as_a_child += 1;
         if (world.placement[idx].kind == .adopted) report.adopted += 1;
         if (world.placement[idx].kind == .aged_out) report.aged_out_of_care += 1;
-        if (world.mind[idx].dependency > fixed.fromBps(2000)) report.dependency_ever += 1;
-        if (world.mind[idx].clean_months > 24 and world.mind[idx].relapses > 0) report.recovered_from_dependency += 1;
+        // A dependency is counted from the health record, which keeps it once
+        // it was ever established, and recovery from where somebody ended up
+        // rather than from whether they relapsed on the way.
+        const had_dependency = world.health[idx].conditions_had > 0 and
+            (world.mind[idx].dependency > fixed.fromBps(1500) or world.mind[idx].relapses > 0 or world.mind[idx].treatment_months > 0);
+        if (had_dependency) {
+            report.dependency_ever += 1;
+            if (world.mind[idx].dependency < fixed.fromBps(1200)) report.recovered_from_dependency += 1;
+        }
 
         var own_children: u32 = 0;
         var youngest_at: u16 = 999;

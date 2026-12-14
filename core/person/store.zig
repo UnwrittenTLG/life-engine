@@ -102,8 +102,14 @@ pub const Store = struct {
     spouse: []Id,
     /// An intrusive child list, so a family tree costs no allocation and
     /// iterating a person's children is proportional to their children.
+    ///
+    /// A child is in two lists at once, their mother's and their father's, so
+    /// they carry one link for each. One pointer serving both silently
+    /// corrupted whichever list was built second, which is the kind of defect
+    /// that only shows up when somebody checks both ends of every parent link.
     child_head: []u32,
-    next_sibling: []u32,
+    next_maternal: []u32,
+    next_paternal: []u32,
     child_count: []u16,
 
     given_name: []u16,
@@ -144,7 +150,8 @@ pub const Store = struct {
             .father = undefined,
             .spouse = undefined,
             .child_head = undefined,
-            .next_sibling = undefined,
+            .next_maternal = undefined,
+            .next_paternal = undefined,
             .child_count = undefined,
             .given_name = undefined,
             .family_name = undefined,
@@ -188,8 +195,10 @@ pub const Store = struct {
         errdefer gpa.free(self.spouse);
         self.child_head = try gpa.alloc(u32, capacity);
         errdefer gpa.free(self.child_head);
-        self.next_sibling = try gpa.alloc(u32, capacity);
-        errdefer gpa.free(self.next_sibling);
+        self.next_maternal = try gpa.alloc(u32, capacity);
+        errdefer gpa.free(self.next_maternal);
+        self.next_paternal = try gpa.alloc(u32, capacity);
+        errdefer gpa.free(self.next_paternal);
         self.child_count = try gpa.alloc(u16, capacity);
         errdefer gpa.free(self.child_count);
         self.given_name = try gpa.alloc(u16, capacity);
@@ -236,7 +245,8 @@ pub const Store = struct {
         gpa.free(self.family_name);
         gpa.free(self.given_name);
         gpa.free(self.child_count);
-        gpa.free(self.next_sibling);
+        gpa.free(self.next_paternal);
+        gpa.free(self.next_maternal);
         gpa.free(self.child_head);
         gpa.free(self.spouse);
         gpa.free(self.father);
@@ -260,7 +270,10 @@ pub const Store = struct {
         while (i < self.capacity) : (i += 1) {
             self.generation[i] = 1;
             self.state[i] = .empty;
-            self.next_sibling[i] = if (i + 1 < self.capacity) i + 1 else no_slot;
+            // The free list rides the maternal link, which is the only one it
+            // needs while a slot holds nobody.
+            self.next_maternal[i] = if (i + 1 < self.capacity) i + 1 else no_slot;
+            self.next_paternal[i] = no_slot;
         }
         self.free_head = 0;
         self.live = 0;
@@ -293,7 +306,7 @@ pub const Store = struct {
     pub fn spawn(self: *Store, born_minute: u64) Error!Id {
         if (self.free_head == no_slot) return Error.StoreFull;
         const idx = self.free_head;
-        self.free_head = self.next_sibling[idx];
+        self.free_head = self.next_maternal[idx];
         self.live += 1;
 
         self.state[idx] = .alive;
@@ -308,7 +321,8 @@ pub const Store = struct {
         self.father[idx] = nobody;
         self.spouse[idx] = nobody;
         self.child_head[idx] = no_slot;
-        self.next_sibling[idx] = no_slot;
+        self.next_maternal[idx] = no_slot;
+        self.next_paternal[idx] = no_slot;
         self.child_count[idx] = 0;
         self.given_name[idx] = 0;
         self.family_name[idx] = 0;
@@ -349,7 +363,7 @@ pub const Store = struct {
         self.generation[idx] +%= 1;
         if (self.generation[idx] == 0) self.generation[idx] = 1;
         self.state[idx] = .empty;
-        self.next_sibling[idx] = self.free_head;
+        self.next_maternal[idx] = self.free_head;
         self.free_head = idx;
         self.buried -= 1;
     }
@@ -401,7 +415,12 @@ pub const Store = struct {
         const p = self.resolve(parent) orelse return;
         const c = self.resolve(child) orelse return;
         if (self.child_count[p] == std.math.maxInt(u16)) return Error.TooManyChildren;
-        self.next_sibling[c] = self.child_head[p];
+
+        // Which link to use is decided by the role this parent holds for this
+        // child, and a person holds the same role for every child they have.
+        const maternal = self.mother[c] == parent;
+        const link = if (maternal) self.next_maternal else self.next_paternal;
+        link[c] = self.child_head[p];
         self.child_head[p] = c;
         self.child_count[p] += 1;
     }
@@ -409,18 +428,20 @@ pub const Store = struct {
     pub const ChildIterator = struct {
         store: *const Store,
         cursor: u32,
+        parent: Id,
 
         pub fn next(it: *ChildIterator) ?Id {
             if (it.cursor == no_slot) return null;
             const idx = it.cursor;
-            it.cursor = it.store.next_sibling[idx];
+            const maternal = it.store.mother[idx] == it.parent;
+            it.cursor = if (maternal) it.store.next_maternal[idx] else it.store.next_paternal[idx];
             return it.store.idOf(idx);
         }
     };
 
     pub fn children(self: *const Store, parent: Id) ChildIterator {
-        const p = self.resolve(parent) orelse return .{ .store = self, .cursor = no_slot };
-        return .{ .store = self, .cursor = self.child_head[p] };
+        const p = self.resolve(parent) orelse return .{ .store = self, .cursor = no_slot, .parent = parent };
+        return .{ .store = self, .cursor = self.child_head[p], .parent = parent };
     }
 
     /// Walks every slot that holds a person, dead included. Index order, never
@@ -511,6 +532,7 @@ test "children link in constant time and iterate in full" {
     var made: [5]Id = undefined;
     for (&made) |*slot| {
         slot.* = try store.spawn(0);
+        store.mother[store.resolve(slot.*).?] = parent;
         try store.addChild(parent, slot.*);
     }
 
@@ -526,6 +548,39 @@ test "children link in constant time and iterate in full" {
     }
     try std.testing.expectEqual(@as(u32, 5), seen);
     try std.testing.expectEqual(@as(u16, 5), store.child_count[store.resolve(parent).?]);
+}
+
+test "a child is in both parents' lists and neither list is corrupted" {
+    var store = try Store.init(std.testing.allocator, 32);
+    defer store.deinit();
+    const mother = try store.spawn(0);
+    const father = try store.spawn(0);
+
+    var made: [4]Id = undefined;
+    for (&made) |*slot| {
+        slot.* = try store.spawn(0);
+        const ci = store.resolve(slot.*).?;
+        store.mother[ci] = mother;
+        store.father[ci] = father;
+        try store.addChild(mother, slot.*);
+        try store.addChild(father, slot.*);
+    }
+
+    // Both ends of every link hold. One shared pointer used to leave whichever
+    // list was built second holding a single child.
+    for ([_]Id{ mother, father }) |parent| {
+        var seen: u32 = 0;
+        var it = store.children(parent);
+        while (it.next()) |child| {
+            var found = false;
+            for (made) |m| {
+                if (m == child) found = true;
+            }
+            try std.testing.expect(found);
+            seen += 1;
+        }
+        try std.testing.expectEqual(@as(u32, 4), seen);
+    }
 }
 
 test "iteration is index ordered and skips empty slots" {

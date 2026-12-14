@@ -192,7 +192,8 @@ pub fn write(world: *const World, gpa: std.mem.Allocator) Error![]u8 {
             try w.u64v(st.father[idx]);
             try w.u64v(st.spouse[idx]);
             try w.u32v(st.child_head[idx]);
-            try w.u32v(st.next_sibling[idx]);
+            try w.u32v(st.next_maternal[idx]);
+            try w.u32v(st.next_paternal[idx]);
             try w.u16v(st.child_count[idx]);
             try w.u16v(st.given_name[idx]);
             try w.u16v(st.family_name[idx]);
@@ -515,7 +516,8 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) Error!*World {
                     st.father[idx] = try s.u64v();
                     st.spouse[idx] = try s.u64v();
                     st.child_head[idx] = try s.u32v();
-                    st.next_sibling[idx] = try s.u32v();
+                    st.next_maternal[idx] = try s.u32v();
+                    st.next_paternal[idx] = try s.u32v();
                     st.child_count[idx] = try s.u16v();
                     st.given_name[idx] = try s.u16v();
                     st.family_name[idx] = try s.u16v();
@@ -543,7 +545,7 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) Error!*World {
                 while (i > 0) {
                     i -= 1;
                     if (st.state[i] == .empty) {
-                        st.next_sibling[i] = st.free_head;
+                        st.next_maternal[i] = st.free_head;
                         st.free_head = i;
                     }
                 }
