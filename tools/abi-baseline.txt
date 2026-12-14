@@ -1,0 +1,55 @@
+version 159
+struct abi.abi.WorldDesc 56
+struct abi.abi.BirthDesc 32
+struct abi.abi.TickReport 40
+struct abi.abi.Sheet 160
+struct abi.abi.Action 24
+struct abi.abi.Event 32
+struct abi.abi.Summary 40
+struct abi.abi.Relationship 40
+struct abi.abi.HouseholdView 28
+struct abi.abi.Decision 56
+struct abi.abi.Record 56
+struct abi.abi.DateParts 12
+op life_abi_version
+op life_leak_check
+op life_abi_struct_count
+op life_abi_struct_name
+op life_abi_struct_bytes
+op life_world_create
+op life_world_destroy
+op life_world_begin_life
+op life_world_advance
+op life_world_report_step
+op life_world_now
+op life_world_date
+op life_world_set_focus
+op life_world_focus
+op life_world_set_distance
+op life_person_sheet
+op life_person_act
+op life_person_alive
+op life_person_summary
+op life_world_record_decision
+op life_world_branch_points
+op life_world_timeline_count
+op life_world_timeline_at
+op life_world_drain_events
+op life_world_snapshot
+op life_world_restore
+op life_world_hash
+op life_kinship
+op life_person_relationship
+op life_person_household
+op life_given_name
+op life_family_name
+op life_stage_label
+op life_trait_label
+op life_aptitude_label
+op life_need_label
+op life_milestone_label
+op life_cause_label
+op life_action_label
+op life_kinship_label
+op life_tenure_label
+op life_record_label

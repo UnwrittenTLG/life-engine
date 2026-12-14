@@ -339,6 +339,46 @@ pub const Graph = struct {
         }
     }
 
+    /// Writes an edge exactly as it was saved. Restoring is not an
+    /// interaction: it must not re-run the romance and kinship rules, because
+    /// those read a world state that is still being rebuilt around it.
+    pub fn restore(
+        self: *Graph,
+        st: *const Store,
+        from: Id,
+        to: Id,
+        kind: Kind,
+        values: Touch,
+        last_touch_day: u32,
+    ) Error!void {
+        const fi = st.resolve(from) orelse return;
+        if (st.resolve(to) == null) return;
+        if (self.free_head == store_mod.no_slot) return Error.EdgesFull;
+        const slot = self.free_head;
+        self.free_head = self.edges[slot].next;
+
+        var edge: Edge = .{ .from = from, .to = to, .kind = kind, .last_touch_day = last_touch_day };
+        edge.closeness = fixed.unit(values.closeness);
+        edge.trust = fixed.unit(values.trust);
+        edge.affection = fixed.unit(values.affection);
+        edge.attraction = fixed.unit(values.attraction);
+        edge.tension = fixed.unit(values.tension);
+        edge.obligation = fixed.unit(values.obligation);
+        // Appended at the tail rather than the head, so a saved order is the
+        // order that comes back and a round trip digests identically.
+        edge.next = store_mod.no_slot;
+        self.edges[slot] = edge;
+        if (self.head[fi] == store_mod.no_slot) {
+            self.head[fi] = slot;
+        } else {
+            var cursor = self.head[fi];
+            while (self.edges[cursor].next != store_mod.no_slot) cursor = self.edges[cursor].next;
+            self.edges[cursor].next = slot;
+        }
+        self.degree[fi] += 1;
+        self.live += 1;
+    }
+
     pub const Iterator = struct {
         graph: *const Graph,
         cursor: u32,

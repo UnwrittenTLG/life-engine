@@ -1,0 +1,302 @@
+/* life.h - the Life Engine's frozen C ABI.
+ *
+ * C99. No includes beyond stdint, stddef and stdbool. Every symbol is
+ * life_-prefixed. Opaque handles only; the structs below are plain old data
+ * with extern layout, asserted in core/abi/abi.zig and documented field for
+ * field here.
+ *
+ * Ownership is explicit in the name: life_world_create pairs with
+ * life_world_destroy. Every fallible call answers a life_status. A function
+ * that writes through an out pointer states that pointer's lifetime.
+ *
+ * Threading: every call that mutates a world is simulation-thread-only. The
+ * read-only calls (sheet, summary, relationship, household, timeline, now,
+ * date, kinship, hash, snapshot) may be made from any thread while no mutating
+ * call is in flight. The engine starts no threads of its own.
+ *
+ * The engine never reads a clock, never touches a file, and never opens a
+ * socket. Time is advanced by the host, and a snapshot is handed back as bytes
+ * for the host to write.
+ *
+ * All continuous values are Q16.16 fixed point in the unit interval unless
+ * stated otherwise: 0 is zero, 65536 is one. Money is whole cents.
+ */
+#ifndef LIFE_H
+#define LIFE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define LIFE_ABI_MAJOR 0u
+#define LIFE_FIXED_ONE 65536
+
+/* (major << 16) | minor. The first call a host makes. A major mismatch must
+ * fail closed: do not call anything else. */
+uint32_t life_abi_version(void);
+
+/* True when the engine has leaked. Debug and ReleaseSafe builds only; a
+ * release build always answers false because the checking allocator is not in
+ * play there. */
+bool life_leak_check(void);
+
+typedef enum life_status {
+  LIFE_OK = 0,
+  LIFE_INVALID = -1,
+  LIFE_OUT_OF_MEMORY = -2,
+  LIFE_NOT_FOUND = -3,
+  LIFE_NOT_PERMITTED = -4,
+  LIFE_FULL = -5,
+  LIFE_AGAIN = -6,
+  LIFE_UNSUPPORTED = -7
+} life_status;
+
+/* A person is a slot index above a generation counter. Zero is nobody, and a
+ * stale id resolves to nobody rather than to whoever took the slot. */
+typedef uint64_t life_person;
+#define LIFE_NOBODY ((life_person)0)
+
+typedef struct life_world life_world;
+
+/* Capacities are taken once, at create. The engine refuses growth rather than
+ * allocating inside a tick. Zero means the default stated here. */
+typedef struct life_world_desc {
+  uint64_t seed;                /* every roll derives from this */
+  uint64_t start_minute;        /* minutes since 1900-01-01; 0 means 2026-01-01 */
+  uint32_t people;              /* default 4096 */
+  uint32_t edges;               /* default 32768 */
+  uint32_t episodes;            /* default 32768 */
+  uint32_t households;          /* default 1024 */
+  uint32_t timeline;            /* default 8192 */
+  uint32_t events;              /* default 256, the ring that drops the oldest */
+  uint32_t input_log;           /* default 8192 */
+  uint16_t max_degree;          /* default 256 relationships per person */
+  uint16_t episodes_per_person; /* default 64 */
+  uint64_t step_budget_ns;      /* what one advance may cost before thinning */
+} life_world_desc;
+
+/* What a birth decides. Leave mother and father as LIFE_NOBODY and set
+ * synthesise_parents to have the engine draw a household to be born into. */
+typedef struct life_birth_desc {
+  life_person mother;
+  life_person father;
+  uint32_t household;               /* 0 to create one */
+  uint32_t household_income_cents;  /* monthly */
+  uint16_t region;
+  uint8_t tenure;                   /* life_tenure_label names each value */
+  uint8_t synthesise_parents;
+} life_birth_desc;
+
+typedef struct life_tick_report {
+  uint64_t minutes;
+  uint32_t days;
+  uint32_t months;
+  uint32_t fine_people;    /* simulated per minute this step */
+  uint32_t coarse_people;  /* simulated per day this step */
+  uint32_t deaths;
+  uint32_t births;
+  uint32_t events_dropped;
+  uint8_t degrade;         /* 0 none, rising as the distance is thinned */
+} life_tick_report;
+
+/* One page. Everything a host draws about a person, with no second query. */
+typedef struct life_sheet {
+  life_person person;
+  uint32_t household;
+  uint32_t age_months;
+  uint32_t milestones;      /* bitmask; life_milestone_label names each bit */
+  uint16_t age_years;
+  uint16_t region;
+  uint16_t given_name;      /* pass to life_given_name */
+  uint16_t family_name;     /* pass to life_family_name */
+  uint16_t relationships;
+  uint16_t memories;
+  uint8_t alive;
+  uint8_t stage;            /* life_stage_label names each value */
+  uint8_t sex;              /* read only by the life tables and inheritance */
+  uint8_t needs_pressing;   /* how many needs are below their threshold */
+  uint8_t death_cause;      /* life_cause_label names each value */
+  int32_t traits[8];        /* life_trait_label names each index */
+  int32_t aptitudes[7];     /* life_aptitude_label names each index */
+  int32_t needs[9];         /* life_need_label names each index */
+  int32_t performance_penalty;
+  int32_t mood;
+  int32_t stress;
+  int32_t chronic;
+  int32_t isolation;
+} life_sheet;
+
+typedef struct life_action {
+  life_person target;  /* LIFE_NOBODY for an action on oneself */
+  uint32_t place;
+  uint32_t detail;
+  uint8_t kind;        /* life_action_label names each value */
+} life_action;
+
+typedef struct life_event {
+  uint64_t minute;
+  life_person person;
+  life_person other;
+  uint32_t detail;
+  uint8_t kind;
+} life_event;
+
+/* Counted from the timeline, never estimated. */
+typedef struct life_summary {
+  uint64_t born_minute;
+  uint64_t died_minute;
+  uint16_t years;
+  uint16_t homes;
+  uint16_t occupations;
+  uint16_t children;
+  uint16_t graduations;
+  uint16_t relationships;
+  uint16_t hardships_entered;
+  uint16_t times_started_over;
+  uint16_t achievements;
+  uint16_t chapter_moments;
+} life_summary;
+
+/* One direction of a relationship. The pair is two of these and they differ. */
+typedef struct life_relationship {
+  life_person other;
+  int32_t closeness;
+  int32_t trust;
+  int32_t affection;
+  int32_t attraction;
+  int32_t tension;
+  int32_t obligation;
+  uint8_t kind;
+  uint8_t present;
+} life_relationship;
+
+typedef struct life_household {
+  uint32_t id;
+  uint32_t income_cents;
+  uint32_t housing_cost_cents;
+  int32_t housing_burden;   /* share of income the housing takes */
+  int32_t attention;        /* adult attention per child */
+  uint16_t region;
+  uint8_t member_count;
+  uint8_t adults;
+  uint8_t children;
+  uint8_t tenure;
+} life_household;
+
+/* A decision that had another option, which is what a What If branches at. */
+typedef struct life_decision {
+  uint64_t tick;
+  uint64_t minute;
+  uint32_t detail;
+  uint16_t age_years;
+  uint8_t taken;
+  uint8_t option_count;
+  uint32_t options[8];
+} life_decision;
+
+typedef struct life_record {
+  uint64_t tick;
+  uint64_t minute;
+  life_person person;
+  life_person other;
+  uint32_t place;
+  uint32_t detail;
+  uint32_t media;      /* the host's media id, for the album */
+  uint16_t age_years;
+  uint16_t region;
+  uint8_t kind;        /* life_record_label names each value */
+  uint8_t stage;
+} life_record;
+
+typedef struct life_date {
+  int32_t year;
+  uint8_t month;
+  uint8_t day;
+  uint8_t hour;
+  uint8_t minute;
+  uint8_t weekday;            /* 0 is sunday */
+  uint8_t in_school_session;
+  uint8_t holiday;            /* 0 none, otherwise the holiday plus one */
+} life_date;
+
+/* The struct table, for a host that wants to assert layout at load. */
+uint32_t life_abi_struct_count(void);
+const char *life_abi_struct_name(uint32_t index); /* static, never freed */
+uint32_t life_abi_struct_bytes(uint32_t index);
+
+/* World lifetime. The out pointer is valid until life_world_destroy. */
+life_status life_world_create(const life_world_desc *desc, life_world **out);
+void life_world_destroy(life_world *world);
+
+life_status life_world_begin_life(life_world *world, const life_birth_desc *desc, life_person *out);
+
+/* Advances by whole in-game minutes and reports what became due. Pure: the
+ * same world advanced the same way answers the same way on every target. */
+life_status life_world_advance(life_world *world, uint64_t minutes, life_tick_report *out);
+
+/* How long the host's last advance actually took. The engine reads no clock,
+ * so this measurement is what drives the cadence ladder. */
+void life_world_report_step(life_world *world, uint64_t step_ns);
+
+uint64_t life_world_now(const life_world *world);
+life_status life_world_date(const life_world *world, life_date *out);
+
+life_status life_world_set_focus(life_world *world, life_person person);
+life_person life_world_focus(const life_world *world);
+
+/* How far a person is from the player, in the host's own terms. Distance zero
+ * is never thinned, whatever the cadence ladder does. */
+life_status life_world_set_distance(life_world *world, life_person person, uint8_t distance);
+
+life_status life_person_sheet(const life_world *world, life_person person, life_sheet *out);
+life_status life_person_act(life_world *world, life_person person, const life_action *action);
+bool life_person_alive(const life_world *world, life_person person);
+life_status life_person_summary(const life_world *world, life_person person, life_summary *out);
+
+life_status life_world_record_decision(life_world *world, life_person person, uint8_t taken,
+                                      const uint32_t *options, uint32_t option_count, uint32_t detail);
+uint32_t life_world_branch_points(const life_world *world, life_person person,
+                                  life_decision *out, uint32_t capacity);
+
+uint32_t life_world_timeline_count(const life_world *world);
+life_status life_world_timeline_at(const life_world *world, uint32_t index, life_record *out);
+
+/* Drains the event ring. Answers how many were written and sets dropped to how
+ * many were lost to the bound since the last drain. */
+uint32_t life_world_drain_events(life_world *world, life_event *out, uint32_t capacity, uint32_t *dropped);
+
+/* Writes the save into the caller's buffer and sets out_len to the size. Pass
+ * a null buffer to size it: the call answers LIFE_AGAIN with out_len set. */
+life_status life_world_snapshot(const life_world *world, uint8_t *out, size_t capacity, size_t *out_len);
+life_status life_world_restore(const uint8_t *bytes, size_t len, life_world **out);
+
+/* A stable digest of the whole state. Two worlds that agree agree here. */
+life_status life_world_hash(const life_world *world, uint64_t *out);
+
+uint8_t life_kinship(const life_world *world, life_person a, life_person b);
+life_status life_person_relationship(const life_world *world, life_person from, life_person to, life_relationship *out);
+life_status life_person_household(const life_world *world, life_person person, life_household *out);
+
+/* Every string below is static and must never be freed. */
+const char *life_given_name(uint16_t packed_name);
+const char *life_family_name(uint16_t index);
+const char *life_stage_label(uint8_t stage);
+const char *life_trait_label(uint8_t trait);
+const char *life_aptitude_label(uint8_t aptitude);
+const char *life_need_label(uint8_t need);
+const char *life_milestone_label(uint8_t milestone);
+const char *life_cause_label(uint8_t cause);
+const char *life_action_label(uint8_t action);
+const char *life_kinship_label(uint8_t kinship);
+const char *life_tenure_label(uint8_t tenure);
+const char *life_record_label(uint8_t kind);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* LIFE_H */

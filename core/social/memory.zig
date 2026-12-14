@@ -247,6 +247,30 @@ pub const Log = struct {
         self.live += 1;
     }
 
+    /// Writes an episode back exactly as it was saved, at the tail, so a
+    /// restored memory holds the order it was written in. Restoring is not
+    /// remembering: it re-derives no salience and compresses nothing.
+    pub fn restore(self: *Log, st: *const Store, person: Id, episode: Episode) Error!void {
+        const idx = st.resolve(person) orelse return;
+        if (self.count[idx] >= self.per_person) return Error.EpisodesFull;
+        if (self.free_head == store_mod.no_slot) return Error.EpisodesFull;
+        const slot = self.free_head;
+        self.free_head = self.episodes[slot].next;
+
+        var entry = episode;
+        entry.next = store_mod.no_slot;
+        self.episodes[slot] = entry;
+        if (self.head[idx] == store_mod.no_slot) {
+            self.head[idx] = slot;
+        } else {
+            var cursor = self.head[idx];
+            while (self.episodes[cursor].next != store_mod.no_slot) cursor = self.episodes[cursor].next;
+            self.episodes[cursor].next = slot;
+        }
+        self.count[idx] += 1;
+        self.live += 1;
+    }
+
     pub const Iterator = struct {
         log: *const Log,
         cursor: u32,

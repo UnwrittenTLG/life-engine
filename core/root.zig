@@ -18,6 +18,8 @@ pub const household = @import("household/household.zig");
 pub const timeline = @import("timeline/timeline.zig");
 pub const region = @import("population/region.zig");
 pub const world = @import("world/world.zig");
+pub const snapshot = @import("persist/snapshot.zig");
+pub const abi = @import("abi/abi.zig");
 
 test {
     _ = @import("fixed.zig");
@@ -38,4 +40,11 @@ test {
     _ = @import("timeline/timeline.zig");
     _ = @import("population/region.zig");
     _ = @import("world/world.zig");
+    _ = @import("persist/snapshot.zig");
+    _ = @import("abi/abi.zig");
+}
+
+// The exports are referenced from the root so the static library carries them.
+comptime {
+    _ = @import("abi/abi.zig");
 }

@@ -236,6 +236,13 @@ pub const World = struct {
     input: []InputEntry,
     input_len: u32 = 0,
 
+    /// Who is at distance zero, held as a dense list so a fine tick costs the
+    /// people in the player's place and nothing for the rest of the country.
+    /// Membership is O(1) in both directions through `present_at`.
+    present: []u32,
+    present_at: []u32,
+    present_len: u32 = 0,
+
     /// The person a host is playing, which is the only one whose cadence never
     /// thins.
     focus: Id = store_mod.nobody,
@@ -255,6 +262,8 @@ pub const World = struct {
             .records = undefined,
             .events = undefined,
             .input = undefined,
+            .present = undefined,
+            .present_at = undefined,
         };
 
         self.people = try Store.init(gpa, config.people);
@@ -270,11 +279,18 @@ pub const World = struct {
         self.events = try gpa.alloc(Event, config.events);
         errdefer gpa.free(self.events);
         self.input = try gpa.alloc(InputEntry, config.input_log);
+        errdefer gpa.free(self.input);
+        self.present = try gpa.alloc(u32, config.people);
+        errdefer gpa.free(self.present);
+        self.present_at = try gpa.alloc(u32, config.people);
+        @memset(self.present_at, store_mod.no_slot);
         return self;
     }
 
     pub fn destroy(self: *World) void {
         const gpa = self.gpa;
+        gpa.free(self.present_at);
+        gpa.free(self.present);
         gpa.free(self.input);
         gpa.free(self.events);
         self.records.deinit();
@@ -283,6 +299,47 @@ pub const World = struct {
         self.edges.deinit();
         self.people.deinit();
         gpa.destroy(self);
+    }
+
+    /// Adds a person to the present list. Nothing in the fine pass reads one
+    /// person against another, so the swap-removal below may reorder the list
+    /// without changing a single outcome.
+    pub fn enterPresent(self: *World, idx: u32) void {
+        if (self.present_at[idx] != store_mod.no_slot) return;
+        if (self.present_len >= self.present.len) return;
+        self.present[self.present_len] = idx;
+        self.present_at[idx] = self.present_len;
+        self.present_len += 1;
+    }
+
+    pub fn leavePresent(self: *World, idx: u32) void {
+        const at = self.present_at[idx];
+        if (at == store_mod.no_slot) return;
+        const last = self.present_len - 1;
+        const moved = self.present[last];
+        self.present[at] = moved;
+        self.present_at[moved] = at;
+        self.present_len = last;
+        self.present_at[idx] = store_mod.no_slot;
+    }
+
+    /// How far a person is from the player, in the host's own terms. Zero is
+    /// the player's own place and is never thinned.
+    pub fn setDistance(self: *World, person: Id, distance: u8) void {
+        const idx = self.people.resolve(person) orelse return;
+        self.people.distance[idx] = distance;
+        if (distance == 0 and self.people.state[idx] == .alive) self.enterPresent(idx) else self.leavePresent(idx);
+    }
+
+    /// Rebuilds the present list from the distances, in index order, which is
+    /// what a restored save does rather than carrying the list in the file.
+    pub fn rebuildPresent(self: *World) void {
+        @memset(self.present_at, store_mod.no_slot);
+        self.present_len = 0;
+        var it = self.people.iterateAlive();
+        while (it.next()) |idx| {
+            if (self.people.distance[idx] == 0) self.enterPresent(idx);
+        }
     }
 
     pub fn now(self: *const World) u64 {
@@ -441,6 +498,13 @@ pub const World = struct {
         }, self.config.seed) catch {};
 
         self.publish(.{ .kind = .born, .person = child, .other = parents.mother, .minute = minute });
+        self.enterPresent(ci2);
+        if (parents.mother != store_mod.nobody) {
+            if (self.people.resolve(parents.mother)) |mi| self.enterPresent(mi);
+        }
+        if (parents.father != store_mod.nobody) {
+            if (self.people.resolve(parents.father)) |fi| self.enterPresent(fi);
+        }
         if (self.focus == store_mod.nobody) self.focus = child;
         return child;
     }
@@ -455,10 +519,12 @@ pub const World = struct {
         const due = self.clock.advance(minutes);
         var report: TickReport = .{ .minutes = due.minutes, .days = due.days, .months = due.months };
 
-        // The fine cadence: needs, for the focus and everyone at distance zero.
-        var fine = self.people.iterateAlive();
-        while (fine.next()) |idx| {
-            if (self.people.distance[idx] != 0 and self.people.idOf(idx) != self.focus) continue;
+        // The fine cadence: needs, for everyone at distance zero. The list is
+        // dense, so this costs the people present and nothing for the rest.
+        var i: u32 = 0;
+        while (i < self.present_len) : (i += 1) {
+            const idx = self.present[i];
+            if (self.people.state[idx] != .alive) continue;
             const t = self.people.traitVec(idx);
             needs_mod.decayMinutes(self.people.needVecMut(idx), t, fixed.one, due.minutes);
             report.fine_people += 1;
@@ -594,6 +660,7 @@ pub const World = struct {
         const house = self.people.household[idx];
 
         self.people.bury(id, minute, @intFromEnum(cause));
+        self.leavePresent(idx);
 
         _ = self.records.append(.{
             .tick = self.clock.tick,
@@ -967,6 +1034,47 @@ test "advancing a year ages a child and reaches milestones" {
     try testing.expect(card.age_years >= 2);
     try testing.expect(card.milestones != 0);
     try testing.expect(aging.has(card.milestones, .first_steps));
+}
+
+test "a fine tick costs the people present and nothing for the rest" {
+    var world = try World.create(testing.allocator, .{ .seed = 31, .people = 512, .edges = 2048, .episodes = 2048, .households = 128, .timeline = 2048 });
+    defer world.destroy();
+
+    const near = try world.beginLife(.{});
+    var made: u32 = 0;
+    while (made < 40) : (made += 1) {
+        const far = try world.beginLife(.{});
+        world.setDistance(far, 4);
+        const idx = world.people.resolve(far).?;
+        world.setDistance(world.people.mother[idx], 4);
+        world.setDistance(world.people.father[idx], 4);
+    }
+
+    const report = world.advance(60);
+    // Only the first family is present, so the fine pass touched three people
+    // whatever else exists in the world.
+    try testing.expectEqual(@as(u32, 3), report.fine_people);
+    try testing.expect(world.people.live > 100);
+    try testing.expect(world.people.isAlive(near));
+}
+
+test "the present list survives a death and a distance change" {
+    var world = try World.create(testing.allocator, .{ .seed = 37, .people = 64, .edges = 256, .episodes = 256, .households = 16, .timeline = 256 });
+    defer world.destroy();
+    const person = try world.beginLife(.{});
+    const before = world.present_len;
+
+    world.setDistance(person, 7);
+    try testing.expectEqual(before - 1, world.present_len);
+    world.setDistance(person, 0);
+    try testing.expectEqual(before, world.present_len);
+
+    const idx = world.people.resolve(person).?;
+    world.endLife(person, idx, .accident);
+    try testing.expectEqual(before - 1, world.present_len);
+
+    world.rebuildPresent();
+    try testing.expectEqual(before - 1, world.present_len);
 }
 
 test "the cadence ladder moves on reported cost and publishes the change" {
