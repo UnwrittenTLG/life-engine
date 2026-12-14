@@ -1,4 +1,4 @@
-version 159
+version 247
 struct abi.abi.WorldDesc 56
 struct abi.abi.BirthDesc 32
 struct abi.abi.TickReport 40
@@ -11,6 +11,13 @@ struct abi.abi.HouseholdView 28
 struct abi.abi.Decision 56
 struct abi.abi.Record 56
 struct abi.abi.DateParts 12
+struct abi.abi.MoneyView 152
+struct abi.abi.WorkView 32
+struct abi.abi.EducationView 28
+struct abi.abi.HealthView 40
+struct abi.abi.HardshipView 24
+struct abi.abi.RouteView 32
+struct abi.abi.TopicView 12
 op life_abi_version
 op life_leak_check
 op life_abi_struct_count
@@ -53,3 +60,19 @@ op life_action_label
 op life_kinship_label
 op life_tenure_label
 op life_record_label
+op life_person_money
+op life_person_work
+op life_person_education
+op life_person_health
+op life_person_hardship
+op life_world_life_map
+op life_world_branch
+op life_person_topics
+op life_occupation_title
+op life_credential_label
+op life_condition_label
+op life_hardship_label
+op life_exit_label
+op life_topic_label
+op life_life_state_label
+op life_account_label

@@ -121,6 +121,54 @@ int main(void) {
   check(life_world_hash(restored, &second) == LIFE_OK, "the restored world digests");
   check(first == second, "a round trip is the same world");
 
+  /* Everything the lived simulation now carries, read across the boundary. */
+  life_money money;
+  memset(&money, 0, sizeof money);
+  check(life_person_money(world, person, &money) == LIFE_OK, "the money reads");
+  check(money.credit_score >= 300 && money.credit_score <= 850, "the credit score is in range");
+  check(strlen(life_account_label(0)) > 0, "a budget category has a label");
+
+  life_work work;
+  memset(&work, 0, sizeof work);
+  check(life_person_work(world, person, &work) == LIFE_OK, "the work reads");
+  check(strlen(life_occupation_title(work.occupation_id)) > 0, "an occupation has a title");
+
+  life_education education;
+  memset(&education, 0, sizeof education);
+  check(life_person_education(world, person, &education) == LIFE_OK, "the education reads");
+  check(strlen(life_credential_label(education.credential)) > 0, "a credential has a label");
+
+  life_health health;
+  memset(&health, 0, sizeof health);
+  check(life_person_health(world, person, &health) == LIFE_OK, "the health reads");
+  check(health.mood >= 0 && health.mood <= LIFE_FIXED_ONE, "mood is in the unit interval");
+  check(strlen(life_condition_label(1)) > 0, "a condition has a label");
+
+  life_hardship hardship;
+  memset(&hardship, 0, sizeof hardship);
+  check(life_person_hardship(world, person, &hardship) == LIFE_OK, "the hardship reads");
+  /* The guarantee, asserted from a host: if somebody is in a hardship, the
+   * engine hands back at least one way out of it. */
+  if (hardship.hardship != 0) {
+    check(hardship.exit_count >= 1, "a hardship always carries a way out");
+    for (uint8_t i = 0; i < hardship.exit_count; i++) {
+      check(strlen(life_exit_label(hardship.exits[i])) > 0, "every exit has a label");
+    }
+  }
+  check(strlen(life_hardship_label(1)) > 0, "a hardship has a label");
+
+  life_route routes[32];
+  uint32_t route_count = life_world_life_map(world, person, routes, 32);
+  check(route_count > 0, "the life map offers a route");
+  for (uint32_t i = 0; i < route_count; i++) {
+    check(routes[i].step_count >= 1, "every route has a step");
+    check(strlen(life_life_state_label(routes[i].destination)) > 0, "every destination has a label");
+  }
+
+  life_topic topics[8];
+  uint32_t topic_count = life_person_topics(world, person, person, 0, topics, 8);
+  check(topic_count == 0, "nobody talks to themselves");
+
   life_event events[32];
   uint32_t dropped = 0;
   life_world_drain_events(world, events, 32, &dropped);
@@ -129,6 +177,31 @@ int main(void) {
   check(life_person_sheet(NULL, person, &sheet) == LIFE_INVALID, "a null world is refused");
   check(life_person_alive(NULL, person) == false, "a null world is not alive");
   check(life_person_sheet(world, 999999, &sheet) == LIFE_NOT_FOUND, "a stale person is not found");
+
+  /* What If, across the boundary: a branch is a world of its own. */
+  life_world_record_decision(world, person, 0, (const uint32_t[]){10, 20}, 2, 99);
+  life_world *branched = NULL;
+  uint64_t branch_tick = life_world_now(world);
+  (void)branch_tick;
+  {
+    uint32_t count = life_world_timeline_count(world);
+    life_record entry;
+    uint64_t decision_tick = 0;
+    for (uint32_t i = 0; i < count; i++) {
+      if (life_world_timeline_at(world, i, &entry) == LIFE_OK && entry.kind == 28) {
+        decision_tick = entry.tick;
+      }
+    }
+    check(decision_tick > 0, "a decision is on the record");
+    check(life_world_branch(world, person, decision_tick, 1, 2, &branched) == LIFE_OK, "the world branches");
+    if (branched != NULL) {
+      uint64_t original_hash = 0, branch_hash = 0;
+      life_world_hash(world, &original_hash);
+      life_world_hash(branched, &branch_hash);
+      check(original_hash != branch_hash, "a branch is a different life");
+      life_world_destroy(branched);
+    }
+  }
 
   life_world_destroy(restored);
   life_world_destroy(world);

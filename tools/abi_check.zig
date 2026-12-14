@@ -17,6 +17,12 @@ fn headerOps(arena: std.mem.Allocator, header: []const u8) ![][]const u8 {
     var at: usize = 0;
     while (std.mem.indexOfPos(u8, header, at, "life_")) |found| {
         at = found + 5;
+        // Only at a word boundary: "life_" appears inside longer names too,
+        // and matching there invents operations that do not exist.
+        if (found > 0) {
+            const before = header[found - 1];
+            if (std.ascii.isAlphanumeric(before) or before == '_') continue;
+        }
         // A declaration is a name followed by an open paren with no space.
         var end = found;
         while (end < header.len and (std.ascii.isAlphanumeric(header[end]) or header[end] == '_')) end += 1;

@@ -19,6 +19,17 @@ const household_mod = @import("../household/household.zig");
 const world_mod = @import("../world/world.zig");
 const snapshot = @import("../persist/snapshot.zig");
 const living = @import("../world/living.zig");
+const ledger = @import("../money/ledger.zig");
+const credit_mod = @import("../money/credit.zig");
+const career = @import("../work/career.zig");
+const school_mod = @import("../school/school.zig");
+const health_mod = @import("../health/health.zig");
+const hardship_mod = @import("../event/hardship.zig");
+const lifemap = @import("../timeline/lifemap.zig");
+const branch_mod = @import("../timeline/branch.zig");
+const topic_mod = @import("../dialogue/topic.zig");
+const select_mod = @import("../dialogue/select.zig");
+const credential_mod = @import("../school/credential.zig");
 
 const World = world_mod.World;
 
@@ -71,6 +82,22 @@ pub const abi_functions = [_][]const u8{
     "life_kinship_label",
     "life_tenure_label",
     "life_record_label",
+    "life_person_money",
+    "life_person_work",
+    "life_person_education",
+    "life_person_health",
+    "life_person_hardship",
+    "life_world_life_map",
+    "life_world_branch",
+    "life_person_topics",
+    "life_occupation_title",
+    "life_credential_label",
+    "life_condition_label",
+    "life_hardship_label",
+    "life_exit_label",
+    "life_topic_label",
+    "life_life_state_label",
+    "life_account_label",
 };
 
 /// The structs that cross the boundary. Their layouts are asserted below and
@@ -88,6 +115,13 @@ pub const abi_surface_types = [_]type{
     Decision,
     Record,
     DateParts,
+    MoneyView,
+    WorkView,
+    EducationView,
+    HealthView,
+    HardshipView,
+    RouteView,
+    TopicView,
 };
 
 fn surfaceFieldCount() u32 {
@@ -291,6 +325,112 @@ pub const Record = extern struct {
     region: u16 = 0,
     kind: u8 = 0,
     stage: u8 = 0,
+};
+
+/// The budget, as a host draws it. Every figure is whole cents.
+pub const MoneyView = extern struct {
+    liquid_cents: i64 = 0,
+    debt_cents: i64 = 0,
+    net_worth_cents: i64 = 0,
+    month_income_cents: i64 = 0,
+    month_expense_cents: i64 = 0,
+    lifetime_income_cents: i64 = 0,
+    lifetime_expense_cents: i64 = 0,
+    /// By the categories a budget groups into, in the order
+    /// life_account_label reports for a category index.
+    by_category_cents: [ledger.Category.count]i64 = @splat(0),
+    credit_score: u16 = 0,
+    credit_band: u8 = 0,
+    delinquency: u8 = 0,
+    coverage: u8 = 0,
+};
+
+pub const WorkView = extern struct {
+    monthly_wage_cents: i64 = 0,
+    occupation_id: u16 = 0,
+    months_in_role: u16 = 0,
+    total_experience_months: u16 = 0,
+    hours_per_week: u8 = 0,
+    performance: i32 = 0,
+    manager_opinion: i32 = 0,
+    attendance_occurrences: u8 = 0,
+    discipline: u8 = 0,
+    separation: u8 = 0,
+    searching: u8 = 0,
+    months_searching: u16 = 0,
+    shift: u8 = 0,
+    family: u8 = 0,
+};
+
+pub const EducationView = extern struct {
+    credential: u8 = 0,
+    enrolled: u8 = 0,
+    institution_kind: u8 = 0,
+    toward: u8 = 0,
+    part_time: u8 = 0,
+    left_early: u8 = 0,
+    progress_bps: i32 = 0,
+    credits_earned: u16 = 0,
+    gpa_centis: u16 = 0,
+    courses_taken: u16 = 0,
+    failures: u16 = 0,
+    months_out: u16 = 0,
+    /// Every credential ever earned, as a bitmask by credential index.
+    earned_mask: u16 = 0,
+    licences_mask: u32 = 0,
+};
+
+pub const HealthView = extern struct {
+    /// Active and treated conditions, as bitmasks by condition index.
+    active_mask: u32 = 0,
+    treated_mask: u32 = 0,
+    chronic_load: i32 = 0,
+    capacity_penalty: i32 = 0,
+    mood: i32 = 0,
+    stress: i32 = 0,
+    dependency: i32 = 0,
+    conditions_had: u16 = 0,
+    relapses: u16 = 0,
+    clean_months: u16 = 0,
+    in_treatment: u8 = 0,
+    avoided_visits: u16 = 0,
+};
+
+pub const HardshipView = extern struct {
+    hardship: u8 = 0,
+    months_in: u16 = 0,
+    /// The exit being worked, plus one. Zero means none chosen yet.
+    working_exit: u8 = 0,
+    months_toward_exit: u16 = 0,
+    exits_taken: u16 = 0,
+    /// Zero when it is already compounding, and 0xffff when it never will.
+    months_until_compounding: u16 = 0,
+    /// The pressures currently on this person, by pressure index.
+    pressures_mask: u32 = 0,
+    /// Up to six ways out, as exit indices.
+    exits: [hardship_mod.max_exits]u8 = @splat(0),
+    exit_count: u8 = 0,
+};
+
+/// One reachable route on the Life Map, with what it costs this person.
+pub const RouteView = extern struct {
+    total_money_cents: i64 = 0,
+    forgone_income_cents: i64 = 0,
+    total_months: u16 = 0,
+    risk_bps: i32 = 0,
+    destination: u8 = 0,
+    obstacle: u8 = 0,
+    step_count: u8 = 0,
+    /// The states each step passes through.
+    steps: [4]u8 = @splat(0),
+};
+
+pub const TopicView = extern struct {
+    weight: i32 = 0,
+    topic: u8 = 0,
+    /// The line address the engine selected, which a host looks up in its own
+    /// authored bundle. See life_topic_label for the subject itself.
+    line_id: u32 = 0,
 };
 
 pub const DateParts = extern struct {
@@ -724,6 +864,315 @@ pub export fn life_kinship_label(kinship: u8) [*:0]const u8 {
 pub export fn life_tenure_label(tenure: u8) [*:0]const u8 {
     if (tenure > @intFromEnum(household_mod.Tenure.unsheltered)) return cstr("unknown");
     return cstr(household_mod.Tenure.label(@enumFromInt(tenure)));
+}
+
+pub export fn life_person_money(world: ?*const World, person: u64, out: ?*MoneyView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+
+    const month = w.book.month[idx];
+    const finance = w.finance[idx];
+    const revolving = -w.book.balance(idx, .credit_card);
+    const score = credit_mod.score(finance.file, revolving, 200_000, @import("../time/calendar.zig").dateOfMinute(w.clock.now).year);
+
+    slot.* = .{
+        .liquid_cents = w.book.liquid(idx),
+        .debt_cents = w.book.totalDebt(idx),
+        .net_worth_cents = w.book.netWorth(idx),
+        .month_income_cents = month.income_cents,
+        .month_expense_cents = month.expense_cents,
+        .lifetime_income_cents = w.book.lifetime_income[idx],
+        .lifetime_expense_cents = w.book.lifetime_expense[idx],
+        .by_category_cents = month.by_category,
+        .credit_score = score,
+        .credit_band = @intFromEnum(credit_mod.bandOf(score)),
+        .delinquency = @intFromEnum(finance.file.delinquency),
+        .coverage = @intFromEnum(finance.coverage),
+    };
+    return .ok;
+}
+
+pub export fn life_person_work(world: ?*const World, person: u64, out: ?*WorkView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const employment = w.employment[idx];
+    const occupation = career.byId(employment.occupation_id);
+
+    slot.* = .{
+        .monthly_wage_cents = employment.monthly_wage_cents,
+        .occupation_id = employment.occupation_id,
+        .months_in_role = employment.months_in_role,
+        .total_experience_months = employment.total_experience_months,
+        .hours_per_week = employment.hours_per_week,
+        .performance = employment.performance,
+        .manager_opinion = employment.manager_opinion,
+        .attendance_occurrences = w.attendance[idx].occurrences,
+        .discipline = @intFromEnum(employment.discipline),
+        .separation = @intFromEnum(employment.separation),
+        .searching = @intFromBool(employment.searching),
+        .months_searching = employment.months_searching,
+        .shift = if (occupation) |o| @intFromEnum(o.shift) else 0,
+        .family = if (occupation) |o| @intFromEnum(o.family) else 0,
+    };
+    return .ok;
+}
+
+pub export fn life_person_education(world: ?*const World, person: u64, out: ?*EducationView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const education = w.education[idx];
+
+    slot.* = .{
+        .credential = @intFromEnum(education.holdings.credential),
+        .enrolled = @intFromBool(education.enrolment.active),
+        .institution_kind = @intFromEnum(education.enrolment.institution_kind),
+        .toward = @intFromEnum(education.enrolment.toward),
+        .part_time = @intFromBool(education.enrolment.part_time),
+        .left_early = @intFromBool(education.enrolment.left_early),
+        .progress_bps = @intCast(education.enrolment.progressBps()),
+        .credits_earned = education.transcript.credits_earned,
+        .gpa_centis = education.transcript.gpaCentis(),
+        .courses_taken = education.transcript.courses_taken,
+        .failures = education.transcript.failures,
+        .months_out = education.months_out,
+        .earned_mask = education.holdings.earned,
+        .licences_mask = education.holdings.licences,
+    };
+    return .ok;
+}
+
+pub export fn life_person_health(world: ?*const World, person: u64, out: ?*HealthView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+
+    slot.* = .{
+        .active_mask = w.health[idx].active,
+        .treated_mask = w.health[idx].treated,
+        .chronic_load = w.health[idx].chronic_load,
+        .capacity_penalty = w.health[idx].capacityPenalty(),
+        .mood = w.mind[idx].mood,
+        .stress = w.mind[idx].stress,
+        .dependency = w.mind[idx].dependency,
+        .conditions_had = w.health[idx].conditions_had,
+        .relapses = w.mind[idx].relapses,
+        .clean_months = w.mind[idx].clean_months,
+        .in_treatment = @intFromBool(w.mind[idx].in_treatment),
+        .avoided_visits = w.finance[idx].care.avoided_visits,
+    };
+    return .ok;
+}
+
+pub export fn life_person_hardship(world: ?*const World, person: u64, out: ?*HardshipView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const progress = w.progress[idx];
+
+    var view: HardshipView = .{
+        .hardship = @intFromEnum(progress.hardship),
+        .months_in = progress.months_in,
+        .working_exit = if (progress.working) |exit| @as(u8, @intFromEnum(exit)) + 1 else 0,
+        .months_toward_exit = progress.months_toward_exit,
+        .exits_taken = progress.exits_taken,
+        .months_until_compounding = progress.monthsUntilCompounding() orelse 0xffff,
+        .pressures_mask = w.pressures[idx].bits,
+    };
+    var exits: [hardship_mod.max_exits]hardship_mod.Exit = undefined;
+    const n = hardship_mod.exitsFor(progress.hardship, &exits);
+    for (exits[0..n], 0..) |exit, i| view.exits[i] = @intFromEnum(exit);
+    view.exit_count = @intCast(n);
+    slot.* = view;
+    return .ok;
+}
+
+/// The Life Map: what is reachable from where this person is, with the cost,
+/// the time and the honest obstacle attached to each route.
+pub export fn life_world_life_map(world: ?*const World, person: u64, out: ?[*]RouteView, capacity: u32) u32 {
+    const w = world orelse return 0;
+    const buf = out orelse return 0;
+    const idx = w.people.resolve(person) orelse return 0;
+
+    const education = w.education[idx];
+    const employment = w.employment[idx];
+    const household = w.households.get(w.people.household[idx]);
+
+    // Which life state the person is standing in, from what they are doing.
+    const state: lifemap.State = if (education.enrolment.active) switch (education.enrolment.institution_kind) {
+        .high => .in_high_school,
+        .community_college => .in_community_college,
+        .trade_school => .in_trade_school,
+        .apprenticeship => .in_apprenticeship,
+        .university => .in_university,
+        .graduate, .medical, .law => .in_graduate_school,
+        else => .school_age,
+    } else if (w.progress[idx].hardship == .unsheltered)
+        .unsheltered
+    else if (w.progress[idx].hardship == .housing_instability)
+        .housing_unstable
+    else if (w.progress[idx].hardship == .incarceration)
+        .inside
+    else if (employment.employed()) blk: {
+        const occupation = career.byId(employment.occupation_id).?;
+        break :blk if (occupation.reports > 50)
+            .managing
+        else if (occupation.reports > 0)
+            .supervising
+        else if (occupation.credential == .bachelor or occupation.credential == .professional)
+            .working_professional
+        else if (occupation.credential != .none)
+            .working_skilled
+        else
+            .working_entry;
+    } else if (education.holdings.credential == .none)
+        .left_school_early
+    else
+        .out_of_work;
+
+    const position: lifemap.Position = .{
+        .state = state,
+        .age_years = @intCast(@min(@import("../person/aging.zig").ageYears(w.people.born_minute[idx], w.clock.now), 1000)),
+        .credential = education.holdings.credential,
+        .liquid_cents = w.book.liquid(idx),
+        .monthly_income_cents = employment.monthly_wage_cents,
+        .has_record = w.record[idx].shows(),
+        .has_dependants = if (household) |h| h.childrenCount() > 0 else false,
+        .region_id = w.people.region[idx],
+        .capability = fixed.unit(fixed.one - w.health[idx].capacityPenalty()),
+    };
+
+    var routes: [48]lifemap.Route = undefined;
+    const n = lifemap.project(position, routes[0..@min(capacity, routes.len)]);
+    for (routes[0..n], 0..) |route, i| {
+        var view: RouteView = .{
+            .total_money_cents = route.total_money_cents,
+            .forgone_income_cents = route.forgone_income_cents,
+            .total_months = route.total_months,
+            .risk_bps = @intCast(route.risk_bps),
+            .destination = @intFromEnum(route.destination),
+            .obstacle = @intFromEnum(route.obstacle),
+            .step_count = route.step_count,
+        };
+        for (route.steps[0..route.step_count], 0..) |step, k| view.steps[k] = @intFromEnum(step.to);
+        buf[i] = view;
+    }
+    return @intCast(n);
+}
+
+/// What If. Branches the world at a recorded decision and answers with a new
+/// world the caller owns and destroys. The original is untouched.
+pub export fn life_world_branch(
+    world: ?*const World,
+    person: u64,
+    at_tick: u64,
+    take_option: u8,
+    run_years: u16,
+    out: ?**World,
+) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const outcome = branch_mod.branch(allocator(), w, .{
+        .person = person,
+        .at_tick = at_tick,
+        .take_option = take_option,
+        .mode = if (run_years == 0) .play else .run,
+        .run_years = run_years,
+    }) catch |err| return statusOf(err);
+    slot.* = outcome.world;
+    return .ok;
+}
+
+/// What these two have to talk about, strongest first, with the line address
+/// the engine selected for each.
+pub export fn life_person_topics(
+    world: ?*const World,
+    speaker: u64,
+    listener: u64,
+    place_kind: u8,
+    out: ?[*]TopicView,
+    capacity: u32,
+) u32 {
+    const w = world orelse return 0;
+    const buf = out orelse return 0;
+    // Nobody talks to themselves, and a host asking is a host with a bug.
+    if (speaker == listener) return 0;
+    const speaker_idx = w.people.resolve(speaker) orelse return 0;
+    const listener_idx = w.people.resolve(listener) orelse return 0;
+
+    const context: topic_mod.Context = .{
+        .edge = w.edges.get(&w.people, speaker, listener, w.today()),
+        .kinship = w.kinship(speaker, listener),
+        .speaker_stage = w.people.stage[speaker_idx],
+        .listener_stage = w.people.stage[listener_idx],
+        .strongest_memory = w.memories.strongest(&w.people, speaker, .{ .subject = listener }, w.clock.tick),
+        .sentiment = w.memories.sentiment(&w.people, speaker, listener, w.clock.tick),
+        .place_kind = if (place_kind <= @intFromEnum(topic_mod.Context.PlaceKind.airport)) @enumFromInt(place_kind) else .home,
+        .coworkers = w.employment[speaker_idx].occupation_id != 0 and
+            w.employment[speaker_idx].occupation_id == w.employment[listener_idx].occupation_id,
+    };
+
+    var weighted: [topic_mod.max_topics]topic_mod.Weighted = undefined;
+    const n = topic_mod.topicsFor(context, &weighted);
+    const wanted = @min(n, capacity);
+
+    const speaker_view: select_mod.Speaker = .{
+        .traits = w.sheet(speaker).?.traits,
+        .mood = w.mind[speaker_idx].mood,
+        .stress = w.mind[speaker_idx].stress,
+        .stage = w.people.stage[speaker_idx],
+        .region_id = w.people.region[speaker_idx],
+        .closeness = if (context.edge) |edge| edge.closeness else 0,
+        .tension = if (context.edge) |edge| edge.tension else 0,
+    };
+
+    for (weighted[0..wanted], 0..) |entry, i| {
+        const line = select_mod.select(speaker_view, entry.topic, 4, w.config.seed, speaker, w.clock.tick + i);
+        buf[i] = .{ .weight = entry.weight, .topic = @intFromEnum(entry.topic), .line_id = line.id() };
+    }
+    return @intCast(wanted);
+}
+
+pub export fn life_occupation_title(occupation_id: u16) [*:0]const u8 {
+    if (career.byId(occupation_id)) |occupation| return cstr(occupation.title);
+    return cstr("not an occupation");
+}
+
+pub export fn life_credential_label(credential: u8) [*:0]const u8 {
+    if (credential >= credential_mod.Credential.count) return cstr("unknown");
+    return cstr(credential_mod.Credential.label(@enumFromInt(credential)));
+}
+
+pub export fn life_condition_label(condition: u8) [*:0]const u8 {
+    if (condition >= health_mod.Condition.count) return cstr("unknown");
+    return cstr(health_mod.Condition.label(@enumFromInt(condition)));
+}
+
+pub export fn life_hardship_label(hardship: u8) [*:0]const u8 {
+    if (hardship >= hardship_mod.Hardship.count) return cstr("unknown");
+    return cstr(hardship_mod.Hardship.label(@enumFromInt(hardship)));
+}
+
+pub export fn life_exit_label(exit: u8) [*:0]const u8 {
+    if (exit >= hardship_mod.Exit.count) return cstr("unknown");
+    return cstr(hardship_mod.Exit.label(@enumFromInt(exit)));
+}
+
+pub export fn life_topic_label(topic: u8) [*:0]const u8 {
+    if (topic >= topic_mod.Topic.count) return cstr("unknown");
+    return cstr(topic_mod.Topic.label(@enumFromInt(topic)));
+}
+
+pub export fn life_life_state_label(state: u8) [*:0]const u8 {
+    if (state >= lifemap.State.count) return cstr("unknown");
+    return cstr(lifemap.State.label(@enumFromInt(state)));
+}
+
+pub export fn life_account_label(category: u8) [*:0]const u8 {
+    if (category >= ledger.Category.count) return cstr("unknown");
+    return cstr(ledger.Category.label(@enumFromInt(category)));
 }
 
 pub export fn life_record_label(kind: u8) [*:0]const u8 {

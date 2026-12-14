@@ -281,6 +281,124 @@ uint8_t life_kinship(const life_world *world, life_person a, life_person b);
 life_status life_person_relationship(const life_world *world, life_person from, life_person to, life_relationship *out);
 life_status life_person_household(const life_world *world, life_person person, life_household *out);
 
+/* The budget, as a host draws it. Every figure is whole cents. */
+typedef struct life_money {
+  int64_t liquid_cents;
+  int64_t debt_cents;
+  int64_t net_worth_cents;
+  int64_t month_income_cents;
+  int64_t month_expense_cents;
+  int64_t lifetime_income_cents;
+  int64_t lifetime_expense_cents;
+  int64_t by_category_cents[11]; /* life_account_label names each index */
+  uint16_t credit_score;
+  uint8_t credit_band;
+  uint8_t delinquency;
+  uint8_t coverage;
+} life_money;
+
+typedef struct life_work {
+  int64_t monthly_wage_cents;
+  uint16_t occupation_id; /* life_occupation_title names it */
+  uint16_t months_in_role;
+  uint16_t total_experience_months;
+  uint8_t hours_per_week;
+  int32_t performance;
+  int32_t manager_opinion;
+  uint8_t attendance_occurrences;
+  uint8_t discipline;
+  uint8_t separation;
+  uint8_t searching;
+  uint16_t months_searching;
+  uint8_t shift;
+  uint8_t family;
+} life_work;
+
+typedef struct life_education {
+  uint8_t credential; /* life_credential_label names it */
+  uint8_t enrolled;
+  uint8_t institution_kind;
+  uint8_t toward;
+  uint8_t part_time;
+  uint8_t left_early;
+  int32_t progress_bps;
+  uint16_t credits_earned;
+  uint16_t gpa_centis; /* 350 is a 3.50 */
+  uint16_t courses_taken;
+  uint16_t failures;
+  uint16_t months_out;
+  uint16_t earned_mask;   /* every credential ever earned, by index */
+  uint32_t licences_mask; /* every licence held, by index */
+} life_education;
+
+typedef struct life_health {
+  uint32_t active_mask;  /* life_condition_label names each bit */
+  uint32_t treated_mask;
+  int32_t chronic_load;
+  int32_t capacity_penalty;
+  int32_t mood;
+  int32_t stress;
+  int32_t dependency;
+  uint16_t conditions_had;
+  uint16_t relapses;
+  uint16_t clean_months;
+  uint8_t in_treatment;
+  uint16_t avoided_visits;
+} life_health;
+
+/* Where a person stands against a hardship, and every way out of it. The exits
+ * are never an empty list: that is a guarantee the engine's own content gate
+ * enforces, not a convention. */
+typedef struct life_hardship {
+  uint8_t hardship;    /* life_hardship_label names it */
+  uint16_t months_in;
+  uint8_t working_exit; /* the exit being worked, plus one; 0 means none yet */
+  uint16_t months_toward_exit;
+  uint16_t exits_taken;
+  uint16_t months_until_compounding; /* 0xffff when it never will */
+  uint32_t pressures_mask;
+  uint8_t exits[6]; /* life_exit_label names each */
+  uint8_t exit_count;
+} life_hardship;
+
+/* One reachable route on the Life Map. A route that is shown is a route the
+ * simulation can actually execute from here. */
+typedef struct life_route {
+  int64_t total_money_cents;
+  int64_t forgone_income_cents;
+  uint16_t total_months;
+  int32_t risk_bps;
+  uint8_t destination; /* life_life_state_label names it */
+  uint8_t obstacle;
+  uint8_t step_count;
+  uint8_t steps[4];
+} life_route;
+
+typedef struct life_topic {
+  int32_t weight;
+  uint8_t topic;    /* life_topic_label names it */
+  uint32_t line_id; /* the address of a line in the host's own bundle */
+} life_topic;
+
+life_status life_person_money(const life_world *world, life_person person, life_money *out);
+life_status life_person_work(const life_world *world, life_person person, life_work *out);
+life_status life_person_education(const life_world *world, life_person person, life_education *out);
+life_status life_person_health(const life_world *world, life_person person, life_health *out);
+life_status life_person_hardship(const life_world *world, life_person person, life_hardship *out);
+
+/* The Life Map. Answers how many routes were written. */
+uint32_t life_world_life_map(const life_world *world, life_person person, life_route *out, uint32_t capacity);
+
+/* What If. Branches at a recorded decision and hands back a world the caller
+ * owns and must destroy. Pass run_years 0 to be handed the branch at the
+ * branch point instead of having it lived out. The original is untouched. */
+life_status life_world_branch(const life_world *world, life_person person, uint64_t at_tick,
+                             uint8_t take_option, uint16_t run_years, life_world **out);
+
+/* What these two have to talk about, strongest first. */
+uint32_t life_person_topics(const life_world *world, life_person speaker, life_person listener,
+                            uint8_t place_kind, life_topic *out, uint32_t capacity);
+
 /* Every string below is static and must never be freed. */
 const char *life_given_name(uint16_t packed_name);
 const char *life_family_name(uint16_t index);
@@ -294,6 +412,14 @@ const char *life_action_label(uint8_t action);
 const char *life_kinship_label(uint8_t kinship);
 const char *life_tenure_label(uint8_t tenure);
 const char *life_record_label(uint8_t kind);
+const char *life_occupation_title(uint16_t occupation_id);
+const char *life_credential_label(uint8_t credential);
+const char *life_condition_label(uint8_t condition);
+const char *life_hardship_label(uint8_t hardship);
+const char *life_exit_label(uint8_t exit);
+const char *life_topic_label(uint8_t topic);
+const char *life_life_state_label(uint8_t state);
+const char *life_account_label(uint8_t category);
 
 #ifdef __cplusplus
 }
