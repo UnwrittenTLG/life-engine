@@ -3,9 +3,20 @@ zig-out/
 docs/private/
 .DS_Store
 
+# Every owned tree is re-included, in both directions, so no personal global
+# ignore can hide source and the pre-push hook can prove it.
 !build.zig
 !build.zig.zon
+!.zigversion
+!.gitignore
+!LICENSE.md
+!README.md
 !core/
 !harness/
-!include/
 !tools/
+!include/
+!tests/
+!sdk/
+!docs/
+!.github/
+!.githooks/

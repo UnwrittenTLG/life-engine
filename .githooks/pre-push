@@ -16,7 +16,7 @@ if git ls-files | grep -qE '^(zig-out|\.zig-cache)/'; then
   echo "pre-push: build output is tracked"
   exit 1
 fi
-for tree in core harness tools include tests sdk; do
+for tree in core harness tools include tests sdk docs .github .githooks; do
   if [ -d "$tree" ] && [ -z "$(git ls-files "$tree")" ]; then
     echo "pre-push: $tree holds no tracked files, so an ignore is eating source"
     exit 1
