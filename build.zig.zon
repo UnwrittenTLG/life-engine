@@ -1,0 +1,8 @@
+.{
+    .name = .life_engine,
+    .version = "0.1.0",
+    .fingerprint = 0x273eee288236bc89,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{""},
+}

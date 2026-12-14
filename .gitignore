@@ -1,0 +1,11 @@
+.zig-cache/
+zig-out/
+docs/private/
+.DS_Store
+
+!build.zig
+!build.zig.zon
+!core/
+!harness/
+!include/
+!tools/
