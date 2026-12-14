@@ -18,6 +18,7 @@ const timeline_mod = @import("../timeline/timeline.zig");
 const household_mod = @import("../household/household.zig");
 const world_mod = @import("../world/world.zig");
 const snapshot = @import("../persist/snapshot.zig");
+const living = @import("../world/living.zig");
 
 const World = world_mod.World;
 
@@ -373,7 +374,7 @@ pub export fn life_world_begin_life(world: ?*World, desc: ?*const BirthDesc, out
 
 pub export fn life_world_advance(world: ?*World, minutes: u64, out: ?*TickReport) Status {
     const w = world orelse return .invalid;
-    const report = w.advance(minutes);
+    const report = living.advance(w, minutes);
     if (out) |slot| {
         slot.* = .{
             .minutes = report.minutes,

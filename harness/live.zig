@@ -39,7 +39,7 @@ pub fn liveOne(gpa: std.mem.Allocator, options: Options) !life.timeline.Summary 
     while (year < options.max_years and world.people.isAlive(person)) : (year += 1) {
         var day: u32 = 0;
         while (day < 365 and world.people.isAlive(person)) : (day += 1) {
-            _ = world.advance(calendar.minutes_per_day);
+            _ = life.living.advance(world, calendar.minutes_per_day);
 
             // A life is lived, not watched: the person eats, sleeps, washes and
             // sees the people they live with.

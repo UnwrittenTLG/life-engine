@@ -21,7 +21,7 @@ fn runYears(world: *World, person: life.store.Id, years: u32) void {
     var day: u32 = 0;
     const total = years * 365;
     while (day < total) : (day += 1) {
-        _ = world.advance(calendar.minutes_per_day);
+        _ = life.living.advance(world, calendar.minutes_per_day);
         if (world.people.isAlive(person)) {
             world.act(person, .{ .kind = .eat }) catch {};
             world.act(person, .{ .kind = .sleep }) catch {};
@@ -95,8 +95,8 @@ pub fn run(gpa: std.mem.Allocator) !u32 {
     var day: u32 = 0;
     while (day < 365) : (day += 1) {
         var hour: u32 = 0;
-        while (hour < 24) : (hour += 1) _ = fine.advance(60);
-        _ = coarse.advance(calendar.minutes_per_day);
+        while (hour < 24) : (hour += 1) _ = life.living.advance(fine, 60);
+        _ = life.living.advance(coarse, calendar.minutes_per_day);
     }
     _ = fine_person;
     _ = coarse_person;

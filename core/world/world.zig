@@ -19,6 +19,21 @@ const family = @import("../social/family.zig");
 const household_mod = @import("../household/household.zig");
 const timeline_mod = @import("../timeline/timeline.zig");
 const region_mod = @import("../population/region.zig");
+const ledger = @import("../money/ledger.zig");
+const credit_mod = @import("../money/credit.zig");
+const credential_mod = @import("../school/credential.zig");
+const school_mod = @import("../school/school.zig");
+const academics = @import("../school/academics.zig");
+const career = @import("../work/career.zig");
+const shift_mod = @import("../work/shift.zig");
+const workplace_mod = @import("../work/workplace.zig");
+const health_mod = @import("../health/health.zig");
+const care_mod = @import("../health/care.zig");
+const mind_mod = @import("../health/mind.zig");
+const justice_mod = @import("../civic/justice.zig");
+const military_mod = @import("../civic/military.zig");
+const hardship_mod = @import("../event/hardship.zig");
+const labour_mod = @import("../population/labour.zig");
 
 const Fx = fixed.Fx;
 const Store = store_mod.Store;
@@ -217,6 +232,65 @@ pub const BirthDesc = struct {
     synthesise_parents: bool = true,
 };
 
+/// What a person is doing for work, held per person.
+pub const Employment = struct {
+    occupation_id: u16 = career.no_occupation,
+    employer: u32 = 0,
+    monthly_wage_cents: ledger.Cents = 0,
+    hours_per_week: u8 = 0,
+    months_in_role: u16 = 0,
+    total_experience_months: u16 = 0,
+    family_experience_months: u16 = 0,
+    performance: Fx = fixed.half,
+    manager_opinion: Fx = fixed.half,
+    discipline: shift_mod.Discipline = .none,
+    separation: shift_mod.Separation = .none,
+    /// Set while looking rather than working, which is what the labour market
+    /// and the benefit system both read.
+    searching: bool = false,
+    months_searching: u16 = 0,
+
+    pub fn employed(e: Employment) bool {
+        return e.occupation_id != career.no_occupation;
+    }
+};
+
+/// Where a person is in the education system.
+pub const Education = struct {
+    enrolment: school_mod.Enrolment = .{},
+    transcript: academics.Transcript = .{},
+    holdings: credential_mod.Holdings = .{},
+    /// Months out of education, which admissions reads sympathetically.
+    months_out: u16 = 0,
+};
+
+/// A person's standing with money beyond the book itself.
+pub const Finance = struct {
+    file: credit_mod.File = .{},
+    care: care_mod.Account = .{},
+    coverage: care_mod.Coverage = .none,
+    /// Withheld through the year, settled at the filing.
+    withheld_cents: ledger.Cents = 0,
+    gross_year_cents: ledger.Cents = 0,
+    wage_year_cents: ledger.Cents = 0,
+    filing_status: u8 = 0,
+    covered_quarters: u16 = 0,
+    prior_wage_cents: ledger.Cents = 0,
+};
+
+/// A person's standing with the law.
+pub const Record = struct {
+    case: justice_mod.Case = .{},
+    convictions: u8 = 0,
+    worst_grade: justice_mod.Grade = .none,
+    years_since_completion: u16 = 0,
+    sealed: bool = false,
+
+    pub fn shows(r: Record) bool {
+        return r.convictions > 0 and !r.sealed;
+    }
+};
+
 pub const World = struct {
     gpa: std.mem.Allocator,
     config: Config,
@@ -235,6 +309,24 @@ pub const World = struct {
 
     input: []InputEntry,
     input_len: u32 = 0,
+
+    /// The money, the schooling, the work, the health and the law, one array
+    /// per concept so a pass over one does not pull the others into cache.
+    book: ledger.Book,
+    employment: []Employment,
+    education: []Education,
+    finance: []Finance,
+    record: []Record,
+    health: []health_mod.State,
+    mind: []mind_mod.State,
+    pressures: []hardship_mod.Pressures,
+    progress: []hardship_mod.Progress,
+    attendance: []shift_mod.Attendance,
+    service: []military_mod.Enlistment,
+    /// One market and one workplace climate per region, which is the
+    /// resolution the bulk cadence runs at.
+    markets: [region_mod.defaults.len]labour_mod.Market = undefined,
+    workplaces: [region_mod.defaults.len]workplace_mod.Workplace = undefined,
 
     /// Who is at distance zero, held as a dense list so a fine tick costs the
     /// people in the player's place and nothing for the rest of the country.
@@ -264,6 +356,17 @@ pub const World = struct {
             .input = undefined,
             .present = undefined,
             .present_at = undefined,
+            .book = undefined,
+            .employment = undefined,
+            .education = undefined,
+            .finance = undefined,
+            .record = undefined,
+            .health = undefined,
+            .mind = undefined,
+            .pressures = undefined,
+            .progress = undefined,
+            .attendance = undefined,
+            .service = undefined,
         };
 
         self.people = try Store.init(gpa, config.people);
@@ -283,12 +386,63 @@ pub const World = struct {
         self.present = try gpa.alloc(u32, config.people);
         errdefer gpa.free(self.present);
         self.present_at = try gpa.alloc(u32, config.people);
+        errdefer gpa.free(self.present_at);
         @memset(self.present_at, store_mod.no_slot);
+
+        self.book = try ledger.Book.init(gpa, config.people);
+        errdefer self.book.deinit();
+        self.employment = try gpa.alloc(Employment, config.people);
+        errdefer gpa.free(self.employment);
+        self.education = try gpa.alloc(Education, config.people);
+        errdefer gpa.free(self.education);
+        self.finance = try gpa.alloc(Finance, config.people);
+        errdefer gpa.free(self.finance);
+        self.record = try gpa.alloc(Record, config.people);
+        errdefer gpa.free(self.record);
+        self.health = try gpa.alloc(health_mod.State, config.people);
+        errdefer gpa.free(self.health);
+        self.mind = try gpa.alloc(mind_mod.State, config.people);
+        errdefer gpa.free(self.mind);
+        self.pressures = try gpa.alloc(hardship_mod.Pressures, config.people);
+        errdefer gpa.free(self.pressures);
+        self.progress = try gpa.alloc(hardship_mod.Progress, config.people);
+        errdefer gpa.free(self.progress);
+        self.attendance = try gpa.alloc(shift_mod.Attendance, config.people);
+        errdefer gpa.free(self.attendance);
+        self.service = try gpa.alloc(military_mod.Enlistment, config.people);
+
+        @memset(self.employment, .{});
+        @memset(self.education, .{});
+        @memset(self.finance, .{});
+        @memset(self.record, .{});
+        @memset(self.health, .{});
+        @memset(self.mind, .{});
+        @memset(self.pressures, .{});
+        @memset(self.progress, .{});
+        @memset(self.attendance, .{});
+        @memset(self.service, .{});
+
+        var region: u16 = 0;
+        while (region < region_mod.defaults.len) : (region += 1) {
+            self.markets[region] = labour_mod.marketFor(region);
+            self.workplaces[region] = .{};
+        }
         return self;
     }
 
     pub fn destroy(self: *World) void {
         const gpa = self.gpa;
+        gpa.free(self.service);
+        gpa.free(self.attendance);
+        gpa.free(self.progress);
+        gpa.free(self.pressures);
+        gpa.free(self.mind);
+        gpa.free(self.health);
+        gpa.free(self.record);
+        gpa.free(self.finance);
+        gpa.free(self.education);
+        gpa.free(self.employment);
+        self.book.deinit();
         gpa.free(self.present_at);
         gpa.free(self.present);
         gpa.free(self.input);
@@ -352,7 +506,7 @@ pub const World = struct {
 
     /// A bounded ring that drops the oldest and reports how many, because a
     /// host that stops draining should lose the stale end rather than the news.
-    fn publish(self: *World, event: Event) void {
+    pub fn publish(self: *World, event: Event) void {
         if (self.event_len == self.config.events) {
             self.event_head = (self.event_head + 1) % self.config.events;
             self.event_len -= 1;
@@ -545,8 +699,14 @@ pub const World = struct {
                 // move here instead, at the same rates.
                 if (self.people.distance[idx] != 0 and id != self.focus) {
                     needs_mod.decayDay(self.people.needVecMut(idx), self.people.traitVec(idx), fixed.fromBps(7000));
-                    // Anyone not being played looks after themselves at the
-                    // level their own conscientiousness manages.
+                }
+
+                // Everybody looks after themselves at the level their own
+                // conscientiousness manages. A host's actions add to this
+                // rather than replacing it: a player who does not micromanage
+                // washing should not watch their character fall apart, and an
+                // NPC standing in the room is not being played at all.
+                {
                     const care = traits_mod.get(self.people.traitVec(idx), .conscientiousness);
                     const v = self.people.needVecMut(idx);
                     inline for (0..needs_mod.Need.count) |k| {

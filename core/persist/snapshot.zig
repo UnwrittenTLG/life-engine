@@ -13,6 +13,7 @@ const timeline_mod = @import("../timeline/timeline.zig");
 const relation = @import("../social/relation.zig");
 const memory = @import("../social/memory.zig");
 const world_mod = @import("../world/world.zig");
+const ledger = @import("../money/ledger.zig");
 
 const World = world_mod.World;
 const Id = store_mod.Id;
@@ -39,6 +40,9 @@ const Tag = enum(u32) {
     timeline = 7,
     input = 8,
     focus = 9,
+    /// Everything the lived day touches: the book, the schooling, the work,
+    /// the health, the law and the hardships.
+    living = 10,
     _,
 };
 
@@ -317,6 +321,106 @@ pub fn write(world: *const World, gpa: std.mem.Allocator) Error![]u8 {
         endSection(w, at);
     }
 
+    {
+        const at = try beginSection(w, .living);
+        var count: u32 = 0;
+        var probe = world.people.iterate();
+        while (probe.next()) |_| count += 1;
+        try w.u32v(count);
+
+        var it = world.people.iterate();
+        while (it.next()) |idx| {
+            try w.u32v(idx);
+            for (world.book.accountsOf(idx)) |balance| try w.u64v(@bitCast(balance));
+            try w.u64v(@bitCast(world.book.lifetime_income[idx]));
+            try w.u64v(@bitCast(world.book.lifetime_expense[idx]));
+
+            const employment = world.employment[idx];
+            try w.u16v(employment.occupation_id);
+            try w.u32v(employment.employer);
+            try w.u64v(@bitCast(employment.monthly_wage_cents));
+            try w.u8v(employment.hours_per_week);
+            try w.u16v(employment.months_in_role);
+            try w.u16v(employment.total_experience_months);
+            try w.u16v(employment.family_experience_months);
+            try w.fxv(employment.performance);
+            try w.fxv(employment.manager_opinion);
+            try w.u8v(@intFromEnum(employment.discipline));
+            try w.u8v(@intFromEnum(employment.separation));
+            try w.u8v(@intFromBool(employment.searching));
+            try w.u16v(employment.months_searching);
+
+            const education = world.education[idx];
+            try w.u8v(@intFromEnum(education.enrolment.institution_kind));
+            try w.u16v(education.enrolment.region_id);
+            try w.u8v(@intFromEnum(education.enrolment.toward));
+            try w.u16v(education.enrolment.credits_needed);
+            try w.u16v(education.enrolment.credits_done);
+            try w.u16v(education.enrolment.months_enrolled);
+            try w.u8v(@intFromBool(education.enrolment.part_time));
+            try w.fxv(education.enrolment.teaching);
+            try w.u8v(@intFromBool(education.enrolment.active));
+            try w.u16v(education.transcript.credits_attempted);
+            try w.u16v(education.transcript.credits_earned);
+            try w.u32v(education.transcript.quality_points);
+            try w.u16v(education.transcript.courses_taken);
+            try w.u16v(education.transcript.failures);
+            try w.u16v(education.transcript.test_score);
+            try w.u8v(@intFromEnum(education.holdings.credential));
+            try w.u16v(education.holdings.earned);
+            try w.u32v(education.holdings.licences);
+            try w.u32v(education.holdings.suspended);
+            try w.u16v(education.months_out);
+
+            const finance = world.finance[idx];
+            try w.u16v(finance.file.history_months);
+            try w.u16v(finance.file.on_time_payments);
+            try w.u16v(finance.file.missed_payments);
+            try w.u8v(@intFromEnum(finance.file.delinquency));
+            try w.u8v(@intFromEnum(finance.coverage));
+            try w.u64v(@bitCast(finance.withheld_cents));
+            try w.u64v(@bitCast(finance.gross_year_cents));
+            try w.u64v(@bitCast(finance.wage_year_cents));
+            try w.u16v(finance.covered_quarters);
+            try w.u64v(@bitCast(finance.prior_wage_cents));
+            try w.u64v(@bitCast(finance.care.deductible_met_cents));
+            try w.u64v(@bitCast(finance.care.out_of_pocket_year_cents));
+            try w.u16v(finance.care.avoided_visits);
+
+            try w.u8v(world.record[idx].convictions);
+            try w.u8v(@intFromEnum(world.record[idx].worst_grade));
+            try w.u16v(world.record[idx].years_since_completion);
+            try w.u8v(@intFromBool(world.record[idx].sealed));
+
+            try w.u32v(world.health[idx].active);
+            try w.u32v(world.health[idx].treated);
+            try w.fxv(world.health[idx].chronic_load);
+            try w.u16v(world.health[idx].acute_days);
+            try w.u16v(world.health[idx].conditions_had);
+
+            try w.fxv(world.mind[idx].mood);
+            try w.fxv(world.mind[idx].stress);
+            try w.fxv(world.mind[idx].dependency);
+            try w.u16v(world.mind[idx].treatment_months);
+            try w.u8v(@intFromBool(world.mind[idx].in_treatment));
+            try w.u16v(world.mind[idx].relapses);
+            try w.u16v(world.mind[idx].clean_months);
+
+            try w.u32v(world.pressures[idx].bits);
+            try w.u8v(@intFromEnum(world.progress[idx].hardship));
+            try w.u16v(world.progress[idx].months_in);
+            try w.u8v(if (world.progress[idx].working) |exit| @as(u8, @intFromEnum(exit)) + 1 else 0);
+            try w.u16v(world.progress[idx].months_toward_exit);
+            try w.u16v(world.progress[idx].exits_taken);
+
+            try w.u8v(world.attendance[idx].occurrences);
+            try w.u16v(world.attendance[idx].days_since_oldest);
+            try w.u8v(world.attendance[idx].approved_absences);
+            try w.u8v(world.attendance[idx].paid_leave_remaining);
+        }
+        endSection(w, at);
+    }
+
     return out.toOwnedSlice(gpa);
 }
 
@@ -534,6 +638,102 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) Error!*World {
             .focus => {
                 const w = world orelse return Error.Truncated;
                 w.focus = try s.u64v();
+            },
+            .living => {
+                const w = world orelse return Error.Truncated;
+                const count = try s.u32v();
+                var written: u32 = 0;
+                while (written < count) : (written += 1) {
+                    const idx = try s.u32v();
+                    if (idx >= w.people.capacity) return Error.CapacityExceeded;
+                    for (w.book.accountsOf(idx)) |*balance| balance.* = @bitCast(try s.u64v());
+                    w.book.lifetime_income[idx] = @bitCast(try s.u64v());
+                    w.book.lifetime_expense[idx] = @bitCast(try s.u64v());
+
+                    const employment = &w.employment[idx];
+                    employment.occupation_id = try s.u16v();
+                    employment.employer = try s.u32v();
+                    employment.monthly_wage_cents = @bitCast(try s.u64v());
+                    employment.hours_per_week = try s.u8v();
+                    employment.months_in_role = try s.u16v();
+                    employment.total_experience_months = try s.u16v();
+                    employment.family_experience_months = try s.u16v();
+                    employment.performance = try s.fxv();
+                    employment.manager_opinion = try s.fxv();
+                    employment.discipline = @enumFromInt(try s.u8v());
+                    employment.separation = @enumFromInt(try s.u8v());
+                    employment.searching = (try s.u8v()) != 0;
+                    employment.months_searching = try s.u16v();
+
+                    const education = &w.education[idx];
+                    education.enrolment.institution_kind = @enumFromInt(try s.u8v());
+                    education.enrolment.region_id = try s.u16v();
+                    education.enrolment.toward = @enumFromInt(try s.u8v());
+                    education.enrolment.credits_needed = try s.u16v();
+                    education.enrolment.credits_done = try s.u16v();
+                    education.enrolment.months_enrolled = try s.u16v();
+                    education.enrolment.part_time = (try s.u8v()) != 0;
+                    education.enrolment.teaching = try s.fxv();
+                    education.enrolment.active = (try s.u8v()) != 0;
+                    education.transcript.credits_attempted = try s.u16v();
+                    education.transcript.credits_earned = try s.u16v();
+                    education.transcript.quality_points = try s.u32v();
+                    education.transcript.courses_taken = try s.u16v();
+                    education.transcript.failures = try s.u16v();
+                    education.transcript.test_score = try s.u16v();
+                    education.holdings.credential = @enumFromInt(try s.u8v());
+                    education.holdings.earned = try s.u16v();
+                    education.holdings.licences = try s.u32v();
+                    education.holdings.suspended = try s.u32v();
+                    education.months_out = try s.u16v();
+
+                    const finance = &w.finance[idx];
+                    finance.file.history_months = try s.u16v();
+                    finance.file.on_time_payments = try s.u16v();
+                    finance.file.missed_payments = try s.u16v();
+                    finance.file.delinquency = @enumFromInt(try s.u8v());
+                    finance.coverage = @enumFromInt(try s.u8v());
+                    finance.withheld_cents = @bitCast(try s.u64v());
+                    finance.gross_year_cents = @bitCast(try s.u64v());
+                    finance.wage_year_cents = @bitCast(try s.u64v());
+                    finance.covered_quarters = try s.u16v();
+                    finance.prior_wage_cents = @bitCast(try s.u64v());
+                    finance.care.deductible_met_cents = @bitCast(try s.u64v());
+                    finance.care.out_of_pocket_year_cents = @bitCast(try s.u64v());
+                    finance.care.avoided_visits = try s.u16v();
+
+                    w.record[idx].convictions = try s.u8v();
+                    w.record[idx].worst_grade = @enumFromInt(try s.u8v());
+                    w.record[idx].years_since_completion = try s.u16v();
+                    w.record[idx].sealed = (try s.u8v()) != 0;
+
+                    w.health[idx].active = try s.u32v();
+                    w.health[idx].treated = try s.u32v();
+                    w.health[idx].chronic_load = try s.fxv();
+                    w.health[idx].acute_days = try s.u16v();
+                    w.health[idx].conditions_had = try s.u16v();
+
+                    w.mind[idx].mood = try s.fxv();
+                    w.mind[idx].stress = try s.fxv();
+                    w.mind[idx].dependency = try s.fxv();
+                    w.mind[idx].treatment_months = try s.u16v();
+                    w.mind[idx].in_treatment = (try s.u8v()) != 0;
+                    w.mind[idx].relapses = try s.u16v();
+                    w.mind[idx].clean_months = try s.u16v();
+
+                    w.pressures[idx].bits = try s.u32v();
+                    w.progress[idx].hardship = @enumFromInt(try s.u8v());
+                    w.progress[idx].months_in = try s.u16v();
+                    const working = try s.u8v();
+                    w.progress[idx].working = if (working == 0) null else @enumFromInt(working - 1);
+                    w.progress[idx].months_toward_exit = try s.u16v();
+                    w.progress[idx].exits_taken = try s.u16v();
+
+                    w.attendance[idx].occurrences = try s.u8v();
+                    w.attendance[idx].days_since_oldest = try s.u16v();
+                    w.attendance[idx].approved_absences = try s.u8v();
+                    w.attendance[idx].paid_leave_remaining = try s.u8v();
+                }
             },
             // An unknown tag is stepped over by its length, which is what lets
             // an older build read a newer save.

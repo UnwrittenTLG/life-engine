@@ -31,7 +31,7 @@ fn worldFor(gpa: std.mem.Allocator, seed: u64) !*World {
 fn runYears(world: *World, person: life.store.Id, years: u32) void {
     var day: u32 = 0;
     while (day < years * 365 and world.people.isAlive(person)) : (day += 1) {
-        _ = world.advance(calendar.minutes_per_day);
+        _ = life.living.advance(world, calendar.minutes_per_day);
         if (world.people.isAlive(person)) {
             world.act(person, .{ .kind = .sleep }) catch {};
             world.act(person, .{ .kind = .eat }) catch {};

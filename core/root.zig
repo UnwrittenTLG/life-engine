@@ -45,6 +45,8 @@ pub const lifemap = @import("timeline/lifemap.zig");
 pub const branch = @import("timeline/branch.zig");
 pub const labour = @import("population/labour.zig");
 pub const migration = @import("population/migration.zig");
+pub const content = @import("content/schema.zig");
+pub const living = @import("world/living.zig");
 pub const abi = @import("abi/abi.zig");
 
 test {
@@ -93,6 +95,8 @@ test {
     _ = @import("timeline/branch.zig");
     _ = @import("population/labour.zig");
     _ = @import("population/migration.zig");
+    _ = @import("content/schema.zig");
+    _ = @import("world/living.zig");
     _ = @import("abi/abi.zig");
 }
 
@@ -124,5 +128,7 @@ comptime {
     _ = @import("timeline/branch.zig");
     _ = @import("population/labour.zig");
     _ = @import("population/migration.zig");
+    _ = @import("content/schema.zig");
+    _ = @import("world/living.zig");
     _ = @import("abi/abi.zig");
 }
