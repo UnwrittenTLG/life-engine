@@ -24,6 +24,12 @@ pub const tax = @import("money/tax.zig");
 pub const credit = @import("money/credit.zig");
 pub const benefit = @import("money/benefit.zig");
 pub const housing = @import("money/housing.zig");
+pub const credential = @import("school/credential.zig");
+pub const academics = @import("school/academics.zig");
+pub const school = @import("school/school.zig");
+pub const career = @import("work/career.zig");
+pub const hire = @import("work/hire.zig");
+pub const shift = @import("work/shift.zig");
 pub const abi = @import("abi/abi.zig");
 
 test {
@@ -51,6 +57,12 @@ test {
     _ = @import("money/credit.zig");
     _ = @import("money/benefit.zig");
     _ = @import("money/housing.zig");
+    _ = @import("school/credential.zig");
+    _ = @import("school/academics.zig");
+    _ = @import("school/school.zig");
+    _ = @import("work/career.zig");
+    _ = @import("work/hire.zig");
+    _ = @import("work/shift.zig");
     _ = @import("abi/abi.zig");
 }
 
@@ -61,5 +73,11 @@ comptime {
     _ = @import("money/credit.zig");
     _ = @import("money/benefit.zig");
     _ = @import("money/housing.zig");
+    _ = @import("school/credential.zig");
+    _ = @import("school/academics.zig");
+    _ = @import("school/school.zig");
+    _ = @import("work/career.zig");
+    _ = @import("work/hire.zig");
+    _ = @import("work/shift.zig");
     _ = @import("abi/abi.zig");
 }
