@@ -335,6 +335,9 @@ pub const Enrolment = struct {
     /// Set when the person left without finishing, which is a state they can
     /// come back from rather than a mark against them.
     left_early: bool = false,
+    /// Credits a term carries, where a programme sets its own. Zero takes the
+    /// default, which is a college load rather than a school one.
+    credits_per_term: u8 = 0,
 
     pub fn progressBps(e: Enrolment) i64 {
         if (e.credits_needed == 0) return 10_000;
@@ -346,6 +349,7 @@ pub const Enrolment = struct {
     }
 
     pub fn creditsPerTerm(e: Enrolment) u8 {
+        if (e.credits_per_term > 0) return e.credits_per_term;
         return if (e.part_time) 6 else 15;
     }
 };
@@ -441,6 +445,11 @@ test "enrolment tracks progress and part time is slower" {
     var part_time = enrolment;
     part_time.part_time = true;
     try testing.expect(part_time.creditsPerTerm() < enrolment.creditsPerTerm());
+
+    // A programme that sets its own load keeps it, part time or not.
+    var school_load = enrolment;
+    school_load.credits_per_term = 3;
+    try testing.expectEqual(@as(u8, 3), school_load.creditsPerTerm());
 }
 
 test "a worse funded region teaches worse but a selective school brings its own" {

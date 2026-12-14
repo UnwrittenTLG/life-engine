@@ -95,7 +95,10 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
 
     // The years a child is simply placed in school by the system around them.
     if (schoolForAge(years)) |kind| {
-        if (!education.enrolment.active or education.enrolment.institution_kind != kind) {
+        // Not again, once it is held. Re-enrolling into a programme somebody
+        // already finished is how a diploma turns into six hundred credits.
+        const already = kind.awards() != .none and education.holdings.hasCredential(kind.awards());
+        if (!already and (!education.enrolment.active or education.enrolment.institution_kind != kind)) {
             const institution = school_mod.defaultFor(kind, world.people.region[idx]);
             // A programme that awards no credential still takes its years.
             // Sizing it from the credential alone would finish elementary
@@ -111,6 +114,8 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
                 .toward = awarded,
                 .credits_needed = credits,
                 .teaching = institution.teaching,
+                // A school term is three credits, not a college load.
+                .credits_per_term = 3,
                 .active = true,
             };
             record(world, person, idx, .enrolled, @intFromEnum(kind), store_mod.nobody);
@@ -125,16 +130,44 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
     // A term of coursework. The grade reads six systems at once, which is the
     // whole point of the education subsystem.
     const institution = school_mod.defaultFor(education.enrolment.institution_kind, education.enrolment.region_id);
+
+    // What the programme asks of somebody, which is the difference between
+    // school and a degree and is why a transcript is not a formality.
+    const kind_now = education.enrolment.institution_kind;
+    const difficulty: Fx = switch (kind_now) {
+        .preschool, .elementary => fixed.fromBps(2000),
+        .middle => fixed.fromBps(3200),
+        .high, .ged_programme => fixed.fromBps(4200),
+        .community_college, .trade_school, .online, .nursing, .apprenticeship => fixed.fromBps(5500),
+        .university, .military_training, .homeschool => fixed.fromBps(6500),
+        .graduate => fixed.fromBps(7500),
+        .medical, .law => fixed.fromBps(8500),
+    };
+    const expected_hours: u8 = switch (kind_now) {
+        .preschool, .elementary => 2,
+        .middle => 4,
+        .high, .ged_programme => 6,
+        .community_college, .trade_school, .online, .nursing => 12,
+        .university, .apprenticeship, .military_training, .homeschool => 15,
+        .graduate => 20,
+        .medical, .law => 28,
+    };
+
     const course: academics.Course = .{
         .subject = .english,
-        .difficulty = fixed.unit(fixed.fromBps(3000) + fixed.mul(fixed.fromInt(@intCast(@min(years, 25))), fixed.fromBps(200))),
+        .difficulty = difficulty,
         .credits = education.enrolment.creditsPerTerm(),
-        .study_hours_expected = 6,
+        .study_hours_expected = expected_hours,
     };
 
     const needs = world.people.needVec(idx);
     const working_hours = world.employment[idx].hours_per_week;
-    const study_hours: u8 = if (working_hours >= 30) 2 else if (working_hours > 0) 5 else 8;
+
+    // Study is an allocation, not a given. What is left after work and sleep,
+    // scaled by how much of it this person actually uses.
+    const grit = traits_mod.get(world.people.traitVec(idx), .conscientiousness);
+    const spare: u8 = if (working_hours >= 40) 6 else if (working_hours >= 30) 12 else if (working_hours > 0) 20 else 30;
+    const study_hours: u8 = @intCast(fixed.toInt(fixed.mul(fixed.fromInt(spare), fixed.unit(fixed.fromBps(3500) + fixed.mul(grit, fixed.fromBps(6500))))));
     const conditions: academics.Conditions = .{
         .aptitude = world.people.aptitudesOf(idx)[@intFromEnum(academics.Subject.english.reads())],
         .study_hours = study_hours,
@@ -147,7 +180,15 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
     };
 
     const grade = academics.grade(course, conditions, world.config.seed, person, world.clock.tick);
-    education.transcript.record(course, grade);
+
+    // A transcript starts at high school. The years before it are schooling,
+    // not a record anybody carries, and counting them turns a diploma into
+    // six hundred credits.
+    const on_the_transcript = switch (kind_now) {
+        .preschool, .elementary, .middle => false,
+        else => true,
+    };
+    if (on_the_transcript) education.transcript.record(course, grade);
     if (grade.passing()) {
         education.enrolment.credits_done += course.credits;
         // Schooling raises the aptitude it reads, which is how a good school
@@ -167,8 +208,8 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
                 (if (world.progress[idx].hardship != .none) fixed.fromBps(3000) else 0) +
                 (if (!grade.passing()) fixed.fromBps(2500) else 0),
         );
-        const grit = traits_mod.get(world.people.traitVec(idx), .conscientiousness);
-        const odds = fixed.unit(pressure - fixed.mul(grit, fixed.fromBps(4000)));
+        const resolve = traits_mod.get(world.people.traitVec(idx), .conscientiousness);
+        const odds = fixed.unit(pressure - fixed.mul(resolve, fixed.fromBps(4000)));
         const h = rng.derive(world.config.seed, person, world.clock.tick, .milestone);
         if (rng.chance(h, fixed.mul(odds, fixed.fromBps(3500)))) {
             education.enrolment.active = false;
@@ -205,24 +246,39 @@ pub fn considerEducation(world: *World, person: Id, idx: u32) void {
 
     // Somebody who left school early finishes it first, through the
     // equivalency, which is open admission and nearly free.
-    const wanted: credential_mod.Credential = if (!held.satisfies(.high_school))
-        .ged
-    else if (held == .high_school or held == .ged)
-        .associate
-    else if (held == .associate)
-        .bachelor
+    // Which way, which is the fork most lives actually face at eighteen. A
+    // hand aptitude points at a trade; a verbal or quantitative one points at
+    // a classroom; a strong record and real ambition point straight at a
+    // degree. None of them is the better answer.
+    const manual = world.people.aptitudesOf(idx)[@intFromEnum(traits_mod.Aptitude.manual)];
+    const academic = @max(
+        world.people.aptitudesOf(idx)[@intFromEnum(traits_mod.Aptitude.verbal)],
+        world.people.aptitudesOf(idx)[@intFromEnum(traits_mod.Aptitude.quantitative)],
+    );
+    const drive = traits_mod.get(world.people.traitVec(idx), .ambition);
+    const gpa = education.transcript.gpaCentis();
+
+    const kind: school_mod.Kind = if (!held.satisfies(.high_school))
+        .ged_programme
+    else if (held == .high_school or held == .ged) blk: {
+        if (manual > academic + fixed.fromBps(500)) {
+            // The trades. An apprenticeship pays while it teaches, which is
+            // the route for somebody who cannot stop earning.
+            break :blk if (drive > fixed.half) .apprenticeship else .trade_school;
+        }
+        if (gpa >= 300 and drive > fixed.fromBps(6000)) break :blk .university;
+        break :blk .community_college;
+    } else if (held == .associate)
+        .university
+    else if (held == .certificate or held == .apprenticeship)
+        .community_college
     else if (held == .bachelor)
-        .master
+        .graduate
     else
         return;
 
-    const kind: school_mod.Kind = switch (wanted) {
-        .ged => .ged_programme,
-        .associate => .community_college,
-        .bachelor => .university,
-        .master => .graduate,
-        else => return,
-    };
+    const wanted = kind.awards();
+    if (wanted == .none or held.satisfies(wanted)) return;
 
     const institution = school_mod.defaultFor(kind, world.people.region[idx]);
     const household = world.households.get(world.people.household[idx]);
@@ -274,7 +330,7 @@ pub fn considerEducation(world: *World, person: Id, idx: u32) void {
     const after_a_shock = world.employment[idx].separation == .laid_off or
         world.progress[idx].hardship != .none or
         (world.employment[idx].searching and world.employment[idx].months_searching >= 3);
-    const monthly_scale: Fx = if (fresh or after_a_shock) fixed.fromBps(250) else fixed.fromBps(18);
+    const monthly_scale: Fx = if (fresh or after_a_shock) fixed.fromBps(90) else fixed.fromBps(5);
 
     const h = rng.derive(world.config.seed, person, world.clock.tick, .development);
     if (!rng.chance(h, fixed.mul(pull, monthly_scale))) return;
@@ -1052,7 +1108,7 @@ test "a child enrols on a term boundary without being told to" {
     var day_index: u32 = 0;
     while (day_index < 365) : (day_index += 1) _ = advance(world, calendar.minutes_per_day);
     try testing.expect(world.education[idx].enrolment.active);
-    try testing.expect(world.education[idx].transcript.courses_taken > 0);
+    try testing.expect(world.education[idx].enrolment.credits_done > 0);
 }
 
 test "a child is enrolled and a term produces a grade" {
@@ -1068,7 +1124,10 @@ test "a child is enrolled and a term produces a grade" {
     try testing.expectEqual(school_mod.Kind.elementary, world.education[idx].enrolment.institution_kind);
 
     schoolTerm(world, child, idx);
-    try testing.expect(world.education[idx].transcript.courses_taken > 0);
+    // Elementary school is schooling rather than a transcript, so progress
+    // shows in the enrolment and not in a record anybody carries.
+    try testing.expect(world.education[idx].enrolment.credits_done > 0);
+    try testing.expectEqual(@as(u16, 0), world.education[idx].transcript.courses_taken);
 }
 
 test "an adult finds work, is paid, and the book stays balanced" {

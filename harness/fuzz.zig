@@ -497,7 +497,7 @@ pub fn main() !void {
         }
     }
 
-    const report = try run(debug.allocator(), 64, 20261211);
+    const report = try run(debug.allocator(), 128, 20261211);
     print(report);
 
     var failed = false;

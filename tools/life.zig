@@ -11,6 +11,8 @@ const usage =
     \\  life run [seed] [region]     live one life and print it
     \\  life sheet [seed]            print one person's page at twenty
     \\  life timeline [seed]         print a whole life's record
+    \\  life map [seed]              print what is reachable from here
+    \\  life content                 run the content gate and print its report
     \\  life regions                 print the regions and their indices
     \\  life abi                     print the ABI version and surface
     \\
@@ -38,6 +40,151 @@ fn runYears(world: *World, person: life.store.Id, years: u32) void {
             world.input_len = 0;
         }
     }
+}
+
+fn bps(value: life.fixed.Fx) i32 {
+    return @divTrunc(life.fixed.toBps(value), 100);
+}
+
+fn printMoney(world: *const World, person: life.store.Id) void {
+    var money: life.abi.MoneyView = .{};
+    if (life.abi.life_person_money(world, person, &money) != .ok) return;
+    std.debug.print(
+        \\  money
+        \\    liquid        ${d}
+        \\    debt          ${d}
+        \\    net worth     ${d}
+        \\    this month    ${d} in, ${d} out
+        \\    lifetime      ${d} in, ${d} out
+        \\    credit        {d} ({s}), {s}
+        \\    cover         {s}
+        \\
+    , .{
+        @divTrunc(money.liquid_cents, 100),
+        @divTrunc(money.debt_cents, 100),
+        @divTrunc(money.net_worth_cents, 100),
+        @divTrunc(money.month_income_cents, 100),
+        @divTrunc(money.month_expense_cents, 100),
+        @divTrunc(money.lifetime_income_cents, 100),
+        @divTrunc(money.lifetime_expense_cents, 100),
+        money.credit_score,
+        life.credit.Band.label(@enumFromInt(money.credit_band)),
+        life.credit.Delinquency.label(@enumFromInt(money.delinquency)),
+        life.care.Coverage.label(@enumFromInt(money.coverage)),
+    });
+}
+
+fn printWork(world: *const World, person: life.store.Id) void {
+    var work: life.abi.WorkView = .{};
+    if (life.abi.life_person_work(world, person, &work) != .ok) return;
+    std.debug.print(
+        \\  work
+        \\    {s}, {d} hours a week on the {s} shift
+        \\    ${d} a month, {d} months in the role, {d} months of experience
+        \\    performance {d}%, the manager {d}%, {d} attendance points
+        \\
+    , .{
+        std.mem.span(life.abi.life_occupation_title(work.occupation_id)),
+        work.hours_per_week,
+        life.career.Shift.label(@enumFromInt(work.shift)),
+        @divTrunc(work.monthly_wage_cents, 100),
+        work.months_in_role,
+        work.total_experience_months,
+        bps(work.performance),
+        bps(work.manager_opinion),
+        work.attendance_occurrences,
+    });
+}
+
+fn printEducation(world: *const World, person: life.store.Id) void {
+    var education: life.abi.EducationView = .{};
+    if (life.abi.life_person_education(world, person, &education) != .ok) return;
+    std.debug.print("  education\n    holds {s}, GPA {d}.{d:0>2}, {d} credits, {d} courses, {d} failed\n", .{
+        std.mem.span(life.abi.life_credential_label(education.credential)),
+        education.gpa_centis / 100,
+        education.gpa_centis % 100,
+        education.credits_earned,
+        education.courses_taken,
+        education.failures,
+    });
+    if (education.enrolled != 0) {
+        std.debug.print("    enrolled in {s} toward {s}, {d}% through{s}\n", .{
+            life.school.Kind.label(@enumFromInt(education.institution_kind)),
+            std.mem.span(life.abi.life_credential_label(education.toward)),
+            @divTrunc(education.progress_bps, 100),
+            if (education.part_time != 0) ", part time" else "",
+        });
+    } else if (education.left_early != 0) {
+        std.debug.print("    left a programme early, and the credits are still held\n", .{});
+    }
+}
+
+fn printHealth(world: *const World, person: life.store.Id) void {
+    var health: life.abi.HealthView = .{};
+    if (life.abi.life_person_health(world, person, &health) != .ok) return;
+    std.debug.print("  health\n    mood {d}%, stress {d}%, chronic load {d}%, {d} conditions over a life\n", .{
+        bps(health.mood),
+        bps(health.stress),
+        bps(health.chronic_load),
+        health.conditions_had,
+    });
+    var any = false;
+    var i: u8 = 1;
+    while (i < 32) : (i += 1) {
+        if (health.active_mask & (@as(u32, 1) << @intCast(i)) != 0) {
+            std.debug.print("    {s}{s}\n", .{
+                std.mem.span(life.abi.life_condition_label(i)),
+                if (health.treated_mask & (@as(u32, 1) << @intCast(i)) != 0) ", in treatment" else ", untreated",
+            });
+            any = true;
+        }
+    }
+    if (!any) std.debug.print("    nothing active\n", .{});
+}
+
+fn printHardship(world: *const World, person: life.store.Id) void {
+    var hardship: life.abi.HardshipView = .{};
+    if (life.abi.life_person_hardship(world, person, &hardship) != .ok) return;
+    if (hardship.hardship == 0) {
+        std.debug.print("  hardship\n    nothing, and {d} left behind\n", .{hardship.exits_taken});
+        return;
+    }
+    std.debug.print("  hardship\n    {s}, {d} months in\n", .{
+        std.mem.span(life.abi.life_hardship_label(hardship.hardship)),
+        hardship.months_in,
+    });
+    if (hardship.months_until_compounding != 0xffff) {
+        std.debug.print("    {d} months before it gets worse\n", .{hardship.months_until_compounding});
+    }
+    std.debug.print("    ways out\n", .{});
+    var i: u8 = 0;
+    while (i < hardship.exit_count) : (i += 1) {
+        const working = hardship.working_exit > 0 and hardship.exits[i] == hardship.working_exit - 1;
+        std.debug.print("      {s}{s}\n", .{
+            std.mem.span(life.abi.life_exit_label(hardship.exits[i])),
+            if (working) "  <- working this one" else "",
+        });
+    }
+}
+
+fn printMap(world: *const World, person: life.store.Id) void {
+    var routes: [32]life.abi.RouteView = undefined;
+    const n = life.abi.life_world_life_map(world, person, &routes, routes.len);
+    std.debug.print("  what is reachable from here\n", .{});
+    for (routes[0..n]) |route| {
+        std.debug.print("    {s:<34} {d:>3} months", .{
+            std.mem.span(life.abi.life_life_state_label(route.destination)),
+            route.total_months,
+        });
+        if (route.total_money_cents > 0) std.debug.print(", ${d}", .{@divTrunc(route.total_money_cents, 100)});
+        if (route.forgone_income_cents > 0) std.debug.print(", ${d} given up", .{@divTrunc(route.forgone_income_cents, 100)});
+        if (route.risk_bps > 0) std.debug.print(", {d}% risk", .{@divTrunc(route.risk_bps, 100)});
+        if (route.obstacle != 0) {
+            std.debug.print(", the hard part is {s}", .{life.lifemap.Edge.Obstacle.label(@enumFromInt(route.obstacle))});
+        }
+        std.debug.print("\n", .{});
+    }
+    if (n == 0) std.debug.print("    nothing, which is a defect\n", .{});
 }
 
 fn printSheet(world: *const World, person: life.store.Id) void {
@@ -85,6 +232,12 @@ fn printSheet(world: *const World, person: life.store.Id) void {
         }
     }
     if (!any) std.debug.print("    none yet\n", .{});
+
+    printMoney(world, person);
+    printWork(world, person);
+    printEducation(world, person);
+    printHealth(world, person);
+    printHardship(world, person);
 }
 
 pub fn main(init: std.process.Init) !u8 {
@@ -173,6 +326,34 @@ pub fn main(init: std.process.Init) !u8 {
         const person = try world.beginLife(.{ .region = region });
         runYears(world, person, 20);
         printSheet(world, person);
+        return 0;
+    }
+
+    if (std.mem.eql(u8, command, "content")) {
+        var report: life.content.Report = .{};
+        life.content.validateAll(&report, true);
+        for (report.slice()) |finding| {
+            std.debug.print("{s}: {s} at {d}\n", .{
+                finding.kind.label(),
+                finding.problem.label(),
+                finding.entry_id,
+            });
+        }
+        std.debug.print("content: {d} entries checked, {d} findings, {d} fatal\n", .{
+            report.checked,
+            report.len,
+            report.fatal_count,
+        });
+        return if (report.clean()) 0 else 1;
+    }
+
+    if (std.mem.eql(u8, command, "map")) {
+        const world = try worldFor(gpa, seed);
+        defer world.destroy();
+        const person = try world.beginLife(.{ .region = region });
+        runYears(world, person, 25);
+        printSheet(world, person);
+        printMap(world, person);
         return 0;
     }
 
