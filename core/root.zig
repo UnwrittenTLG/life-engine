@@ -10,6 +10,14 @@ pub const store = @import("person/store.zig");
 pub const genetics = @import("person/genetics.zig");
 pub const aging = @import("person/aging.zig");
 pub const mortality = @import("person/mortality.zig");
+pub const names = @import("person/names.zig");
+pub const family = @import("social/family.zig");
+pub const relation = @import("social/relation.zig");
+pub const memory = @import("social/memory.zig");
+pub const household = @import("household/household.zig");
+pub const timeline = @import("timeline/timeline.zig");
+pub const region = @import("population/region.zig");
+pub const world = @import("world/world.zig");
 
 test {
     _ = @import("fixed.zig");
@@ -22,4 +30,12 @@ test {
     _ = @import("person/genetics.zig");
     _ = @import("person/aging.zig");
     _ = @import("person/mortality.zig");
+    _ = @import("person/names.zig");
+    _ = @import("social/family.zig");
+    _ = @import("social/relation.zig");
+    _ = @import("social/memory.zig");
+    _ = @import("household/household.zig");
+    _ = @import("timeline/timeline.zig");
+    _ = @import("population/region.zig");
+    _ = @import("world/world.zig");
 }
