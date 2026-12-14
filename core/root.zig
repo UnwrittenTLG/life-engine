@@ -42,6 +42,9 @@ pub const event = @import("event/event.zig");
 pub const topic = @import("dialogue/topic.zig");
 pub const dialogue = @import("dialogue/select.zig");
 pub const lifemap = @import("timeline/lifemap.zig");
+pub const branch = @import("timeline/branch.zig");
+pub const labour = @import("population/labour.zig");
+pub const migration = @import("population/migration.zig");
 pub const abi = @import("abi/abi.zig");
 
 test {
@@ -87,6 +90,9 @@ test {
     _ = @import("dialogue/topic.zig");
     _ = @import("dialogue/select.zig");
     _ = @import("timeline/lifemap.zig");
+    _ = @import("timeline/branch.zig");
+    _ = @import("population/labour.zig");
+    _ = @import("population/migration.zig");
     _ = @import("abi/abi.zig");
 }
 
@@ -115,5 +121,8 @@ comptime {
     _ = @import("dialogue/topic.zig");
     _ = @import("dialogue/select.zig");
     _ = @import("timeline/lifemap.zig");
+    _ = @import("timeline/branch.zig");
+    _ = @import("population/labour.zig");
+    _ = @import("population/migration.zig");
     _ = @import("abi/abi.zig");
 }

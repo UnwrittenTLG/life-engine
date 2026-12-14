@@ -242,7 +242,9 @@ pub const Summary = struct {
     chapter_moments: u16 = 0,
 };
 
-pub fn summarise(log: *const Log, st: *const Store, person: Id) Summary {
+/// `now` is the current engine minute. A life still being lived is counted
+/// up to now; a life that ended is counted to the death.
+pub fn summarise(log: *const Log, st: *const Store, person: Id, now: u64) Summary {
     var out: Summary = .{};
     const idx = st.resolve(person) orelse return out;
     out.born_minute = st.born_minute[idx];
@@ -264,7 +266,7 @@ pub fn summarise(log: *const Log, st: *const Store, person: Id) Summary {
         if (record.kind.isChapterWorthy()) out.chapter_moments += 1;
     }
 
-    const end = if (out.died_minute > 0) out.died_minute else out.born_minute;
+    const end = if (out.died_minute > 0) out.died_minute else @max(now, out.born_minute);
     out.years = @intCast(@min(calendar.yearsBetween(out.born_minute, end), std.math.maxInt(u16)));
     return out;
 }
@@ -348,7 +350,7 @@ test "the summary counts what actually happened" {
     _ = try log.append(.{ .person = person, .kind = .died });
     _ = idx;
 
-    const summary = summarise(&log, &st, person);
+    const summary = summarise(&log, &st, person, died);
     try testing.expectEqual(@as(u16, 2), summary.occupations);
     try testing.expectEqual(@as(u16, 1), summary.children);
     try testing.expectEqual(@as(u16, 1), summary.graduations);

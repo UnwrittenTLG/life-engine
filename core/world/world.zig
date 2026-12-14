@@ -885,7 +885,7 @@ pub const World = struct {
     }
 
     pub fn summary(self: *const World, person: Id) timeline_mod.Summary {
-        return timeline_mod.summarise(&self.records, &self.people, person);
+        return timeline_mod.summarise(&self.records, &self.people, person, self.clock.now);
     }
 
     pub fn kinship(self: *const World, a: Id, b: Id) family.Kinship {
