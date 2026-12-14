@@ -366,7 +366,7 @@ typedef struct life_hardship {
   uint16_t exits_taken;
   uint16_t months_until_compounding; /* 0xffff when it never will */
   uint32_t pressures_mask;
-  uint8_t exits[6]; /* life_exit_label names each */
+  uint8_t exits[8]; /* life_exit_label names each */
   uint8_t exit_count;
 } life_hardship;
 
@@ -565,6 +565,13 @@ const char *life_after_leaving_label(uint8_t after);
  * life_line_max_bytes is the size that is always enough. */
 uint32_t life_line_text(uint32_t line_id, char *out, uint32_t capacity);
 uint32_t life_line_max_bytes(void);
+
+/* Scratch memory, for a host with no allocator it can share with the engine.
+ * A native host passes its own buffers and never calls these; a wasm host
+ * cannot, because the module's memory is the only memory there is. The size
+ * passed to life_free must be the size that was allocated. */
+void *life_alloc(size_t size);
+void life_free(void *pointer, size_t size);
 
 #ifdef __cplusplus
 }

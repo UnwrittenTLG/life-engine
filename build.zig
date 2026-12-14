@@ -112,6 +112,51 @@ pub fn build(b: *std.Build) void {
     const abi_update_step = b.step("abi-update", "Record the current ABI surface as the baseline");
     abi_update_step.dependOn(&run_abi_update.step);
 
+    // The web binding decodes wasm memory by offset, so the offsets are
+    // generated from the engine's own structs and the gate diffs them. A
+    // surface change that forgets the web binding cannot pass.
+    const layout_module = b.createModule(.{
+        .root_source_file = b.path("tools/ts_layout.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    layout_module.addImport("core", core);
+    const layout_exe = b.addExecutable(.{ .name = "ts-layout", .root_module = layout_module });
+    const run_layout = b.addRunArtifact(layout_exe);
+    const layout_step = b.step("ts-layout", "Generate the web binding's layout table");
+    layout_step.dependOn(&run_layout.step);
+
+    const run_layout_check = b.addRunArtifact(layout_exe);
+    run_layout_check.addArg("--check");
+    const layout_check_step = b.step("ts-layout-check", "Check the web binding's layout table against the engine");
+    layout_check_step.dependOn(&run_layout_check.step);
+
+    // The JNI layer, as a shared library the JVM can load. It carries no
+    // logic; building it proves the header, the symbols and the link.
+    const jni_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    jni_module.addCSourceFile(.{
+        .file = b.path("sdk/kotlin/src/main/jni/life_jni.c"),
+        .flags = &.{ "-std=c99", "-Wall", "-Wextra", "-Werror" },
+    });
+    jni_module.addIncludePath(b.path("include"));
+    jni_module.linkLibrary(lib);
+    // The JDK's own headers, which are wherever the JDK is. The SDK check
+    // passes this from JAVA_HOME; both platform subdirectories are added and
+    // the one that is not there costs nothing.
+    if (b.option([]const u8, "java-home", "Where the JDK lives, for the JNI headers")) |home| {
+        jni_module.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ home, "include" }) });
+        jni_module.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ home, "include", "darwin" }) });
+        jni_module.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ home, "include", "linux" }) });
+    }
+    const jni = b.addLibrary(.{ .name = "life", .linkage = .dynamic, .root_module = jni_module });
+    // Its own directory: a dylib named life beside liblife.a makes every other
+    // host's linker pick the wrong one.
+    const jni_install = b.addInstallArtifact(jni, .{
+        .dest_dir = .{ .override = .{ .custom = "jni" } },
+    });
+    const jni_step = b.step("jni", "Build the JNI layer the JVM loads");
+    jni_step.dependOn(&jni_install.step);
+
     // Every target the engine has to compile for. A library that only builds
     // on the machine it was written on is not a library.
     const cross_targets = [_][]const u8{
@@ -142,6 +187,22 @@ pub fn build(b: *std.Build) void {
         });
         targets_step.dependOn(&cross.step);
     }
+
+    // The wasm module the web binding actually loads. A static library is not
+    // loadable by a browser or by bun: this is a reactor, with no entry point
+    // and every life_ symbol exported.
+    const wasm_target = b.resolveTargetQuery(std.Target.Query.parse(.{ .arch_os_abi = "wasm32-freestanding" }) catch unreachable);
+    const wasm_module = b.createModule(.{
+        .root_source_file = b.path("core/root.zig"),
+        .target = wasm_target,
+        .optimize = .ReleaseSmall,
+    });
+    const wasm = b.addExecutable(.{ .name = "life", .root_module = wasm_module });
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+    const wasm_install = b.addInstallArtifact(wasm, .{ .dest_dir = .{ .override = .{ .custom = "wasm" } } });
+    const wasm_step = b.step("wasm", "Build the wasm module the web binding loads");
+    wasm_step.dependOn(&wasm_install.step);
 
     // Determinism on a second architecture. The engine is built for x86_64 and
     // run under translation, which is a genuinely different instruction set and
@@ -220,6 +281,13 @@ pub fn build(b: *std.Build) void {
     const full_fuzz_step = b.step("fuzz-full", "Run ten thousand lifetimes in a release build");
     full_fuzz_step.dependOn(&run_full_fuzz.step);
 
+    // Every binding, built and run. A binding that compiles is not a binding
+    // that works, so each host opens a world and lives a life.
+    const sdk_run = b.addSystemCommand(&.{"tools/sdk-check.sh"});
+    sdk_run.has_side_effects = true;
+    const sdk_step = b.step("sdk", "Build and run a real host on every binding");
+    sdk_step.dependOn(&sdk_run.step);
+
     // Everything that must be green before a push, in the order that fails
     // fastest first.
     const gate = b.step("gate", "Every gate that must be green before a push");
@@ -237,6 +305,8 @@ pub fn build(b: *std.Build) void {
     gate.dependOn(&runs[4].step); // zeroalloc
     gate.dependOn(&runs[5].step); // leak
     gate.dependOn(&runs[6].step); // generations
+    gate.dependOn(layout_check_step);
+    gate.dependOn(sdk_step);
     gate.dependOn(full_fuzz_step);
 }
 

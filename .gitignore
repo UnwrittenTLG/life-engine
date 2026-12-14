@@ -3,6 +3,15 @@ zig-out/
 docs/private/
 .DS_Store
 
+# Build output under the bindings. Each is produced by a command in that
+# binding's README and none of it belongs in the repository.
+sdk/swift/.build/
+sdk/ts/dist/
+sdk/ts/node_modules/
+sdk/kotlin/build/
+sdk/kotlin/.gradle/
+sdk/kotlin/src/main/jniLibs/
+
 # Every owned tree is re-included, in both directions, so no personal global
 # ignore can hide source and the pre-push hook can prove it.
 !build.zig

@@ -4,21 +4,37 @@ One Zig core, one frozen C ABI, thin bindings over it. A host in Swift, Kotlin
 or TypeScript runs the simulation with no Zig toolchain: the compiled core
 ships as an opaque artifact inside the package.
 
-| SDK | What it is | The artifact |
-|---|---|---|
-| [c](c/) | The header and the static library | `zig-out/lib/liblife.a` plus `include/life.h` |
-| [swift](swift/) | A SwiftPM package over the header | the static library, for macOS and iOS |
-| [kotlin](kotlin/) | A Kotlin wrapper over a JNI layer with no logic | the shared library, per Android ABI |
-| [ts](ts/) | A typed surface over the same core as wasm | `life.wasm`, from wasm32-freestanding |
+| SDK | What it is | The artifact | Built by |
+|---|---|---|---|
+| [c](c/) | The header and the static library | `zig-out/lib/liblife.a` plus `include/life.h` | `zig build` |
+| [swift](swift/) | A SwiftPM package over the header | the static library, for macOS and iOS | `zig build targets` |
+| [kotlin](kotlin/) | A Kotlin wrapper over a JNI layer with no logic | `zig-out/jni/liblife.dylib`, and a `.so` per Android ABI | `zig build jni` |
+| [ts](ts/) | A typed surface over the same core as wasm | `zig-out/wasm/life.wasm` | `zig build wasm` |
 
-`zig build targets` cross-compiles the core for every one of them.
+Nothing here is published to a registry. A host points at the directory.
+
+## Proving it
+
+`zig build sdk` builds every binding and runs a real host on each: it opens a
+world, lives thirty years, reads every view back, and begins a second life
+outside the setting. A binding that compiles is not a binding that works.
+
+Each host then runs the same parity walk, which is one world, one life, ten
+years of days and one digest, and the check fails unless every binding reports
+the same digest. Reading the same world through four languages is the only way
+to find out which one is wrong.
+
+A toolchain that is not installed is reported and skipped. A toolchain that is
+installed and fails is a failure.
 
 ## What every binding does the same way
 
 The first call is the version check, and a major mismatch means stop. Q16.16 in
 the unit interval, so 65536 is one. Money in whole cents. Time in minutes since
 1900-01-01, advanced by the host. Every mutating call is
-simulation-thread-only. A snapshot is bytes and the host owns the file.
+simulation-thread-only. A snapshot is bytes and the host owns the file. A zero
+in a description struct means the default the header documents beside the
+field, so the defaults live in the engine and no binding restates them.
 
 ## Words
 

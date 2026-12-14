@@ -970,11 +970,17 @@ fn hardshipMonth(world: *World, person: Id, idx: u32) void {
         const n = hardship_mod.exitsFor(progress.hardship, &exits);
         const liquid = world.book.liquid(idx);
         const has_a_person = world.edges.degreeOf(&world.people, person) > 0;
+        const here = region_mod.byId(world.people.region[idx]);
+        const institution_here = here.care_index > fixed.fromBps(2000) or here.kind != .rural;
         var chosen: ?hardship_mod.Exit = null;
         for (exits[0..n]) |exit| {
             const requirement = hardship_mod.requirementFor(exit);
             if (requirement.money_cents > liquid) continue;
             if (requirement.needs_a_person and !has_a_person) continue;
+            // Working an exit that needs an office this region does not have
+            // is a year spent on nothing. The row always carries one that
+            // asks for neither, so this never leaves somebody with nothing.
+            if (requirement.needs_an_institution and !institution_here) continue;
             chosen = exit;
             break;
         }

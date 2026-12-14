@@ -131,6 +131,8 @@ pub const abi_functions = [_][]const u8{
     "life_after_leaving_label",
     "life_line_text",
     "life_line_max_bytes",
+    "life_alloc",
+    "life_free",
 };
 
 /// The structs that cross the boundary. Their layouts are asserted below and
@@ -218,6 +220,22 @@ fn allocator() std.mem.Allocator {
         .Debug, .ReleaseSafe => debug_allocator.allocator(),
         else => std.heap.smp_allocator,
     };
+}
+
+/// Scratch memory, for a host that has no allocator it can share with the
+/// engine. A native host passes its own buffers and never calls these; a wasm
+/// host cannot, because the module's memory is the only memory there is. The
+/// size handed to life_free must be the size that was allocated.
+pub export fn life_alloc(size: usize) ?[*]u8 {
+    if (size == 0) return null;
+    const bytes = allocator().alloc(u8, size) catch return null;
+    return bytes.ptr;
+}
+
+pub export fn life_free(pointer: ?[*]u8, size: usize) void {
+    const p = pointer orelse return;
+    if (size == 0) return;
+    allocator().free(p[0..size]);
 }
 
 /// Reports whether the engine has leaked anything, for a host that wants to
@@ -636,19 +654,24 @@ pub export fn life_world_create(desc: ?*const WorldDesc, out: ?**World) Status {
     const slot = out orelse return .invalid;
     const d = desc orelse return .invalid;
     const calendar = @import("../time/calendar.zig");
+    // A zero means the documented default, not the smallest legal value. C has
+    // no default initialisers, so a host that memsets its description and sets
+    // only a seed is the common case, and it has to get a usable world rather
+    // than one that is full on the second person.
+    const fallback: WorldDesc = .{};
     const config: world_mod.Config = .{
         .seed = d.seed,
         .start_minute = if (d.start_minute == 0) calendar.minuteOfDate(.{ .year = 2026, .month = 1, .day = 1 }) else d.start_minute,
-        .people = @max(d.people, 8),
-        .edges = @max(d.edges, 16),
-        .max_degree = @max(d.max_degree, 4),
-        .episodes = @max(d.episodes, 16),
-        .episodes_per_person = @max(d.episodes_per_person, 4),
-        .households = @max(d.households, 2),
-        .timeline = @max(d.timeline, 16),
-        .events = @max(d.events, 8),
-        .input_log = @max(d.input_log, 8),
-        .step_budget_ns = d.step_budget_ns,
+        .people = @max(if (d.people == 0) fallback.people else d.people, 8),
+        .edges = @max(if (d.edges == 0) fallback.edges else d.edges, 16),
+        .max_degree = @max(if (d.max_degree == 0) fallback.max_degree else d.max_degree, 4),
+        .episodes = @max(if (d.episodes == 0) fallback.episodes else d.episodes, 16),
+        .episodes_per_person = @max(if (d.episodes_per_person == 0) fallback.episodes_per_person else d.episodes_per_person, 4),
+        .households = @max(if (d.households == 0) fallback.households else d.households, 2),
+        .timeline = @max(if (d.timeline == 0) fallback.timeline else d.timeline, 16),
+        .events = @max(if (d.events == 0) fallback.events else d.events, 8),
+        .input_log = @max(if (d.input_log == 0) fallback.input_log else d.input_log, 8),
+        .step_budget_ns = if (d.step_budget_ns == 0) fallback.step_budget_ns else d.step_budget_ns,
     };
     const world = World.create(allocator(), config) catch |err| return statusOf(err);
     slot.* = world;

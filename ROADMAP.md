@@ -85,7 +85,11 @@ rate exists for it, and across the C ABI.
 - [x] Frozen C ABI: opaque handles, extern POD structs, a version in one word
 - [x] A baseline-diff gate, so a surface change cannot happen quietly
 - [x] A real C host that exercises every view
-- [x] SDKs at parity: C, Swift, Kotlin, TypeScript
+- [x] SDKs at parity: C, Swift, Kotlin, TypeScript, each built and run by the gate
+- [x] A real host per binding: opens a world, lives a life, reads every view back
+- [x] One digest across every binding, so parity is measured rather than claimed
+- [x] The web binding's struct offsets generated from the engine and diffed by the gate
+- [x] A zero in a description struct means the default the header documents
 - [x] The header documented byte for byte
 - [x] Content schema and a validator holding the engine's own content to it
 

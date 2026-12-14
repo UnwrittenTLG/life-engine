@@ -28,6 +28,13 @@ threads of its own.
 
 Strings handed back are static and must never be freed.
 
+## The description structs
+
+`memset` the description to zero and set only what you care about. A zero in
+`life_world_desc` means the default documented beside the field, not the
+smallest legal value, so a host that sets a seed and nothing else gets a world
+it can actually use.
+
 ## The shape of a host
 
 1. `life_world_create` once, with the capacities you want. Growth is refused
@@ -38,5 +45,26 @@ Strings handed back are static and must never be freed.
 4. `life_world_report_step` with how long your advance actually took, which is
    what drives the engine's own cadence ladder.
 5. Read with `life_person_sheet`, `life_person_money`, `life_person_work`,
-   `life_person_education`, `life_person_health` and `life_person_hardship`.
+   `life_person_education`, `life_person_health`, `life_person_hardship`,
+   `life_person_family`, `life_person_placement`, `life_person_standing`,
+   `life_person_household`, `life_person_papers` and `life_person_relief`.
 6. `life_world_snapshot` into your own buffer and write the file yourself.
+
+## Words
+
+`life_person_topics` gives the topic and a line address for each; pass that
+address to `life_line_text` with a buffer of `life_line_max_bytes` and the
+engine writes the sentence into it. A host with its own authored lines keys
+them on the same address and ignores the built-in text.
+
+## Memory
+
+`life_alloc` and `life_free` exist for a host that has no allocator it can
+share with the engine, which in practice means a wasm caller. A C host passes
+its own buffers and never calls them.
+
+## Proving it
+
+`zig build c-abi` compiles `tests/abi_smoke.c` against this header and runs it:
+a real host that opens a world, lives a life and reads every view back. `zig
+build sdk` does the same for every other binding.

@@ -310,7 +310,7 @@ pub const cooldown_months: u16 = 6;
 pub const same_hardship_cooldown_months: u16 = 30;
 
 pub const max_pressures: usize = 6;
-pub const max_exits: usize = 6;
+pub const max_exits: usize = 8;
 
 /// One row of the table. The type makes the policy mechanical: a row cannot be
 /// written without its exits, and the test below proves none is empty.
@@ -371,10 +371,10 @@ pub const table = [_]Definition{
     row(.job_loss, &.{ .lost_work, .no_savings_buffer, .regional_shock, .record_in_the_way }, 2, &.{ .unemployment_benefit, .new_job, .retraining, .relocation, .gig_work, .household_support }, .housing_instability, 9, false),
     row(.housing_instability, &.{ .housing_cost_burden, .income_below_costs, .no_savings_buffer, .lost_work, .no_support_network }, 5, &.{ .emergency_assistance, .roommate_share, .household_support, .income_recovery, .relocation, .subsidised_unit }, .living_in_a_vehicle, 14, false),
     row(.living_in_a_vehicle, &.{ .housing_cost_burden, .no_savings_buffer, .lost_work, .no_support_network, .record_in_the_way }, 4, &.{ .emergency_assistance, .rapid_rehousing, .roommate_share, .income_recovery, .relocation, .shelter_programme }, .unsheltered, 18, true),
-    row(.unsheltered, &.{ .housing_cost_burden, .no_support_network, .no_savings_buffer, .health_event, .record_in_the_way }, 4, &.{ .shelter_programme, .emergency_assistance, .rapid_rehousing, .outreach_contact, .document_replacement, .housing_voucher }, .none, 0, true),
+    row(.unsheltered, &.{ .housing_cost_burden, .no_support_network, .no_savings_buffer, .health_event, .record_in_the_way }, 4, &.{ .shelter_programme, .emergency_assistance, .rapid_rehousing, .outreach_contact, .document_replacement, .housing_voucher, .income_recovery }, .none, 0, true),
     row(.bankruptcy, &.{ .debt_service_burden, .income_below_costs, .lost_work, .health_event, .no_savings_buffer }, 4, &.{ .debt_discharge, .debt_restructuring, .payment_plan, .rebuilt_credit }, .none, 0, false),
     row(.medical_debt, &.{ .health_event, .no_insurance, .income_below_costs, .no_savings_buffer }, 2, &.{ .charity_care, .bill_negotiation, .payment_plan, .assistance_programme, .debt_discharge }, .bankruptcy, 24, false),
-    row(.divorce, &.{ .relationship_breakdown, .sustained_stress, .income_below_costs, .substance_availability }, 2, &.{ .settlement, .co_parenting, .counselling, .independence, .household_support, .legal_remedy }, .housing_instability, 12, false),
+    row(.divorce, &.{ .relationship_breakdown, .sustained_stress, .income_below_costs, .substance_availability }, 2, &.{ .settlement, .co_parenting, .counselling, .independence, .household_support, .legal_remedy, .time_and_support }, .housing_instability, 12, false),
     row(.incarceration, &.{ .legal_event, .record_in_the_way, .no_support_network, .substance_availability }, 2, &.{ .sentence_completion, .parole, .reentry_programme, .expungement, .employer_who_hires_records, .retraining }, .none, 0, true),
     row(.dependency, &.{ .predisposition, .sustained_stress, .substance_availability, .no_support_network, .health_event }, 3, &.{ .treatment_programme, .support_group, .medication, .therapy, .social_reconnection, .reduced_load }, .job_loss, 18, true),
     row(.depression, &.{ .sustained_stress, .predisposition, .no_support_network, .bereavement_event, .health_event }, 2, &.{ .therapy, .medication, .routine, .social_reconnection, .reduced_load, .support_group }, .job_loss, 18, true),
@@ -382,17 +382,17 @@ pub const table = [_]Definition{
     row(.chronic_illness, &.{ .health_event, .predisposition, .no_insurance }, 2, &.{ .condition_management, .insurance_access, .accommodation, .assistance_programme }, .medical_debt, 18, false),
     row(.estrangement, &.{ .relationship_breakdown, .sustained_stress, .substance_availability }, 2, &.{ .contact_restored, .mediation, .time_and_support, .chosen_distance }, .none, 0, false),
     row(.bereavement, &.{.bereavement_event}, 1, &.{ .time_and_support, .ritual, .social_reconnection, .counselling }, .depression, 24, true),
-    row(.academic_failure, &.{ .sustained_stress, .income_below_costs, .no_support_network, .health_event }, 2, &.{ .retake, .alternative_institution, .equivalency, .credit_recovery, .later_return }, .job_loss, 24, false),
+    row(.academic_failure, &.{ .sustained_stress, .income_below_costs, .no_support_network, .health_event }, 2, &.{ .retake, .alternative_institution, .equivalency, .credit_recovery, .later_return, .income_recovery }, .job_loss, 24, false),
     row(.business_failure, &.{ .income_below_costs, .debt_service_burden, .regional_shock, .no_savings_buffer }, 2, &.{ .restructuring, .employment_after_closure, .second_venture, .debt_discharge }, .bankruptcy, 12, false),
     row(.discrimination, &.{ .discriminatory_actor, .record_in_the_way }, 1, &.{ .reporting, .legal_remedy, .community_support, .another_employer, .advocacy }, .job_loss, 12, true),
     row(.veteran_transition, &.{ .service_separation, .no_support_network, .health_event, .record_in_the_way }, 1, &.{ .education_benefit, .peer_support, .credential_translation, .new_job, .therapy }, .job_loss, 18, false),
     row(.caregiving_load, &.{ .care_obligation, .income_below_costs, .no_support_network }, 1, &.{ .respite_care, .paid_care, .siblings_sharing, .assistance_programme, .reduced_load }, .job_loss, 24, false),
-    row(.disaster, &.{ .regional_shock, .no_savings_buffer, .no_insurance }, 1, &.{ .insurance_claim, .emergency_assistance, .rebuild, .relocation, .household_support }, .housing_instability, 6, false),
+    row(.disaster, &.{ .regional_shock, .no_savings_buffer, .no_insurance }, 1, &.{ .insurance_claim, .emergency_assistance, .rebuild, .relocation, .household_support, .recovery_over_time }, .housing_instability, 6, false),
     row(.fraud_victim, &.{ .no_savings_buffer, .no_support_network }, 1, &.{ .dispute, .fraud_report, .recovery_over_time, .rebuilt_credit }, .bankruptcy, 18, false),
     // No permission to be here. A conjunction like every other row: losing a
     // status is one pressure and living with it is another, and the exits are
     // the real ones rather than a wish.
-    row(.loss_of_status, &.{ .no_legal_status, .sustained_stress, .lost_work, .discriminatory_actor, .record_in_the_way }, 2, &.{ .status_relief, .legal_representation, .deferred_action, .family_petition, .work_petition, .departure_on_own_terms }, .job_loss, 14, true),
+    row(.loss_of_status, &.{ .no_legal_status, .sustained_stress, .lost_work, .discriminatory_actor, .record_in_the_way }, 2, &.{ .status_relief, .legal_representation, .deferred_action, .family_petition, .work_petition, .departure_on_own_terms }, .job_loss, 30, true),
     row(.food_insecurity, &.{ .income_below_costs, .no_savings_buffer, .lost_work, .no_transport }, 2, &.{ .food_assistance, .food_bank, .school_meals, .household_support, .income_recovery }, .none, 0, false),
 };
 
@@ -769,6 +769,28 @@ test "an exit with no money and no network still exists somewhere" {
             if (requirement.money_cents == 0 and !requirement.needs_a_person) reachable_with_nothing = true;
         }
         try testing.expect(reachable_with_nothing);
+    }
+}
+
+test "an exit with nothing at all behind it exists in every row" {
+    // Stronger than the rule above: somewhere in every row is an exit that
+    // needs no money, nobody, and no office. A region with no office is where
+    // the people who need one most actually live, and a row that forgets that
+    // strands them for a year working an exit that cannot land.
+    for (table) |definition| {
+        var reachable_from_nowhere = false;
+        for (definition.exits[0..definition.exit_count]) |exit| {
+            const requirement = requirementFor(exit);
+            if (requirement.money_cents == 0 and !requirement.needs_a_person and
+                !requirement.needs_an_institution)
+            {
+                reachable_from_nowhere = true;
+            }
+        }
+        if (!reachable_from_nowhere) {
+            std.debug.print("  no exit from nowhere: {s}\n", .{definition.hardship.label()});
+        }
+        try testing.expect(reachable_from_nowhere);
     }
 }
 

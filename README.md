@@ -126,6 +126,8 @@ zig build gate                      every gate below, in the order that fails fa
 zig build test                      unit tests under the leak checking allocator
 zig build abi                       the header against the engine and the baseline
 zig build c-abi                     a C host compiled against the shipped header
+zig build sdk                       every binding built, run, and held to one digest
+zig build ts-layout-check           the web binding's offsets against the engine's own structs
 zig build licence                   every dependency tree carries a permitted licence
 zig build content                   every authored bundle satisfies its schema
 zig build targets                   the library for every target the engine ships to
