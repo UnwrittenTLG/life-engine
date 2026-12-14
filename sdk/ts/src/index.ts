@@ -44,6 +44,9 @@ interface Exports {
   life_person_money(world: number, person: bigint, out: number): number;
   life_person_work(world: number, person: bigint, out: number): number;
   life_person_hardship(world: number, person: bigint, out: number): number;
+  life_person_papers(world: number, person: bigint, out: number): number;
+  life_person_relief(world: number, person: bigint, out: number): number;
+  life_person_depart(world: number, person: bigint, voluntary: number): number;
   life_world_life_map(world: number, person: bigint, out: number, capacity: number): number;
   life_world_snapshot(world: number, out: number, capacity: number, outLen: number): number;
   life_world_hash(world: number, out: number): number;
@@ -54,6 +57,13 @@ interface Exports {
   life_hardship_label(id: number): number;
   life_exit_label(id: number): number;
   life_life_state_label(id: number): number;
+  life_status_label(id: number): number;
+  life_origin_label(id: number): number;
+  life_sponsor_label(id: number): number;
+  life_proceedings_label(id: number): number;
+  life_relief_label(id: number): number;
+  life_status_loss_label(id: number): number;
+  life_after_leaving_label(id: number): number;
   life_alloc?(size: number): number;
 }
 
@@ -89,6 +99,72 @@ export interface Hardship {
   monthsUntilCompounding: number;
   exits: number[];
 }
+
+/**
+ * Who is permitted to be here, on what terms and for how long. For most of the
+ * country this says citizen by birth and is never read again.
+ */
+export interface Papers {
+  status: number;
+  origin: number;
+  sponsor: number;
+  proceedings: number;
+  reliefUsed: number;
+  afterLeaving: number;
+  mayWork: boolean;
+  tiedToOneEmployer: boolean;
+  worksWithoutPermission: boolean;
+  permanent: boolean;
+  precarious: boolean;
+  departed: boolean;
+  arrived: boolean;
+  credentialUnrecognised: boolean;
+  barYears: number;
+  monthsPresent: number;
+  queueMonthsRemaining: number;
+  expiresMinute: bigint;
+  renewalCostCents: bigint;
+  feesPaidCents: bigint;
+  naturalisationEligible: boolean;
+  naturalisationReason: number;
+}
+
+/**
+ * Everything available to somebody facing removal, with what arguing each one
+ * costs. Never empty while anything applies.
+ */
+export interface Relief {
+  available: number[];
+  costCents: bigint[];
+  oddsBps: number[];
+  represented: boolean;
+  yearsPresent: number;
+}
+
+/**
+ * A life that does not begin in the setting. The person is born abroad and
+ * arrives at the age named, which is when their standing here starts mattering.
+ */
+export interface Arrival {
+  status: number;
+  origin?: number;
+  sponsor?: number;
+  ageYears?: number;
+  fearsReturn?: boolean;
+}
+
+export type LabelKind =
+  | "stage"
+  | "hardship"
+  | "exit"
+  | "lifeState"
+  | "status"
+  | "origin"
+  | "sponsor"
+  | "proceedings"
+  | "relief"
+  | "statusLoss"
+  | "afterLeaving";
 
 export interface Route {
   destination: number;
@@ -132,16 +208,40 @@ export class Engine {
     return this.exports.life_abi_struct_bytes(index);
   }
 
-  label(kind: "stage" | "hardship" | "exit" | "lifeState", value: number): string {
-    const pointer =
-      kind === "stage"
-        ? this.exports.life_stage_label(value)
-        : kind === "hardship"
-          ? this.exports.life_hardship_label(value)
-          : kind === "exit"
-            ? this.exports.life_exit_label(value)
-            : this.exports.life_life_state_label(value);
-    return this.readString(pointer);
+  label(kind: LabelKind, value: number): string {
+    return this.readString(this.labelFor(kind)(value));
+  }
+
+  private labelFor(kind: LabelKind): (value: number) => number {
+    switch (kind) {
+      case "stage":
+        return this.exports.life_stage_label;
+      case "hardship":
+        return this.exports.life_hardship_label;
+      case "exit":
+        return this.exports.life_exit_label;
+      case "status":
+        return this.exports.life_status_label;
+      case "origin":
+        return this.exports.life_origin_label;
+      case "sponsor":
+        return this.exports.life_sponsor_label;
+      case "proceedings":
+        return this.exports.life_proceedings_label;
+      case "relief":
+        return this.exports.life_relief_label;
+      case "statusLoss":
+        return this.exports.life_status_loss_label;
+      case "afterLeaving":
+        return this.exports.life_after_leaving_label;
+      default:
+        return this.exports.life_life_state_label;
+    }
+  }
+
+  /** Leaving, either way. Voluntary avoids the longest bar on returning. */
+  depart(world: number, person: bigint, voluntary: boolean): void {
+    this.check(this.exports.life_person_depart(world, person, voluntary ? 1 : 0));
   }
 
   occupationTitle(id: number): string {

@@ -54,6 +54,7 @@ pub fn build(b: *std.Build) void {
         .{ .name = "bench", .source = "harness/bench.zig", .description = "Measure the hot paths against population size" },
         .{ .name = "zeroalloc", .source = "harness/zeroalloc.zig", .description = "Prove a steady state tick allocates nothing" },
         .{ .name = "leak", .source = "harness/leak.zig", .description = "Run the real scenarios under a leak checking allocator" },
+        .{ .name = "generations", .source = "harness/generations.zig", .description = "Prove four generations live in one save with kinship right across them" },
     };
 
     var runs: [harnesses.len]*std.Build.Step.Run = undefined;
@@ -235,6 +236,7 @@ pub fn build(b: *std.Build) void {
     gate.dependOn(&runs[3].step); // bench
     gate.dependOn(&runs[4].step); // zeroalloc
     gate.dependOn(&runs[5].step); // leak
+    gate.dependOn(&runs[6].step); // generations
     gate.dependOn(full_fuzz_step);
 }
 

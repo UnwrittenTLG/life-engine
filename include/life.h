@@ -89,6 +89,15 @@ typedef struct life_birth_desc {
   uint16_t region;
   uint8_t tenure;                   /* life_tenure_label names each value */
   uint8_t synthesise_parents;
+  /* Set begins_outside to start the life outside the setting. The person is
+   * born abroad and arrives at arrival_age_years, which is when their
+   * standing here starts mattering. */
+  uint8_t arrival_status;    /* life_status_label names it */
+  uint8_t arrival_origin;    /* life_origin_label names it */
+  uint8_t arrival_sponsor;   /* life_sponsor_label names it */
+  uint8_t arrival_age_years;
+  uint8_t arrival_fears_return;
+  uint8_t begins_outside;
 } life_birth_desc;
 
 typedef struct life_tick_report {
@@ -457,9 +466,59 @@ typedef struct life_standing {
   int32_t dating_pool;
 } life_standing;
 
+/* Who is permitted to be here, on what terms and for how long. For most of
+ * the country this says citizen by birth and is never read again. */
+typedef struct life_papers {
+  uint8_t status;                 /* life_status_label names it */
+  uint8_t origin;                 /* life_origin_label names it */
+  uint8_t sponsor;                /* life_sponsor_label names it */
+  uint8_t proceedings;            /* life_proceedings_label names it */
+  uint8_t relief_used;            /* life_relief_label names it */
+  uint8_t after_leaving;          /* life_after_leaving_label names it */
+  uint8_t may_work;
+  uint8_t tied_to_one_employer;
+  uint8_t works_without_permission;
+  uint8_t permanent;
+  uint8_t precarious;
+  uint8_t departed;
+  uint8_t arrived;
+  uint8_t credential_unrecognised;
+  uint8_t renewal_refused;
+  uint8_t bar_years;
+  uint8_t hours_cap;
+  uint16_t renewals;
+  uint32_t months_present;
+  uint32_t months_in_queue;
+  uint32_t queue_months_remaining; /* UINT32_MAX when nobody is sponsoring */
+  uint16_t months_in_proceedings;
+  uint8_t arrives_at_age_years;
+  uint8_t naturalisation_reason;
+  uint8_t naturalisation_eligible;
+  uint64_t expires_minute;         /* zero is permanent */
+  int64_t renewal_cost_cents;
+  int64_t fees_paid_cents;
+  int64_t naturalisation_cost_cents;
+} life_papers;
+
+/* Everything available to somebody facing removal, with what arguing each one
+ * costs and how often it works. Never empty while anything applies, and
+ * plainly empty when nothing does. */
+typedef struct life_relief {
+  uint8_t available[10];  /* life_relief_label names each */
+  int64_t cost_cents[10];
+  int32_t odds_bps[10];
+  uint8_t count;
+  uint8_t represented;
+  uint16_t years_present;
+} life_relief;
+
 life_status life_person_family(const life_world *world, life_person person, life_family *out);
 life_status life_person_placement(const life_world *world, life_person person, life_placement *out);
 life_status life_person_standing(const life_world *world, life_person person, life_standing *out);
+life_status life_person_papers(const life_world *world, life_person person, life_papers *out);
+life_status life_person_relief(const life_world *world, life_person person, life_relief *out);
+/* Leaving, either way. Voluntary avoids the longest bar on returning. */
+life_status life_person_depart(life_world *world, life_person person, uint8_t voluntary);
 
 /* Every string below is static and must never be freed. */
 const char *life_given_name(uint16_t packed_name);
@@ -492,6 +551,20 @@ const char *life_circle_label(uint8_t circle);
 const char *life_meeting_label(uint8_t meeting);
 const char *life_chore_label(uint8_t chore);
 const char *life_parenthood_label(uint8_t path);
+const char *life_status_label(uint8_t status);
+const char *life_origin_label(uint8_t origin);
+const char *life_sponsor_label(uint8_t sponsor);
+const char *life_proceedings_label(uint8_t stage);
+const char *life_relief_label(uint8_t relief);
+const char *life_status_loss_label(uint8_t reason);
+const char *life_after_leaving_label(uint8_t after);
+
+/* What somebody actually says. The engine ships its own words: it writes the
+ * line into the caller's buffer, terminated, and returns the length. A host
+ * with its own authored bundle keys it on the same line id and ignores this.
+ * life_line_max_bytes is the size that is always enough. */
+uint32_t life_line_text(uint32_t line_id, char *out, uint32_t capacity);
+uint32_t life_line_max_bytes(void);
 
 #ifdef __cplusplus
 }

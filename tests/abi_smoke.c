@@ -192,6 +192,71 @@ int main(void) {
   check(strlen(life_chore_label(0)) > 0, "a chore has a label");
   check(strlen(life_parenthood_label(0)) > 0, "a parenthood path has a label");
 
+  /* Standing in the country itself: who is permitted to be here, on what
+   * terms, and what is available to somebody who is not. */
+  life_papers papers;
+  memset(&papers, 0, sizeof papers);
+  check(life_person_papers(world, person, &papers) == LIFE_OK, "the papers read");
+  check(strlen(life_status_label(papers.status)) > 0, "a status has a label");
+  check(strlen(life_origin_label(papers.origin)) > 0, "an origin has a label");
+  check(strlen(life_sponsor_label(papers.sponsor)) > 0, "a sponsor has a label");
+  check(strlen(life_proceedings_label(papers.proceedings)) > 0, "a stage has a label");
+  check(strlen(life_after_leaving_label(papers.after_leaving)) > 0, "an outcome abroad has a label");
+  check(strlen(life_status_loss_label(0)) > 0, "a reason for losing one has a label");
+  /* Somebody born here is a citizen, works, and is not precarious. */
+  check(papers.permanent == 1, "born here is permanent");
+  check(papers.may_work == 1, "a citizen may work");
+  check(papers.precarious == 0, "a citizen is not precarious");
+  check(papers.expires_minute == 0, "a citizenship does not expire");
+
+  life_relief relief;
+  memset(&relief, 0, sizeof relief);
+  check(life_person_relief(world, person, &relief) == LIFE_OK, "the relief list reads");
+  for (uint8_t i = 0; i < relief.count; i++) {
+    check(strlen(life_relief_label(relief.available[i])) > 0, "every relief has a label");
+    check(relief.odds_bps[i] > 0, "every relief has odds");
+  }
+
+  /* A life that begins outside the setting, which is the other half of the
+   * country and runs the same engine. */
+  life_birth_desc newcomer;
+  memset(&newcomer, 0, sizeof newcomer);
+  newcomer.mother = LIFE_NOBODY;
+  newcomer.father = LIFE_NOBODY;
+  newcomer.region = 1;
+  newcomer.household_income_cents = 240000;
+  newcomer.synthesise_parents = 1;
+  newcomer.begins_outside = 1;
+  newcomer.arrival_status = 12; /* a student visa */
+  newcomer.arrival_origin = 2;
+  newcomer.arrival_age_years = 19;
+  life_person arrived = LIFE_NOBODY;
+  check(life_world_begin_life(world, &newcomer, &arrived) == LIFE_OK, "a life begins elsewhere");
+  life_papers theirs;
+  memset(&theirs, 0, sizeof theirs);
+  check(life_person_papers(world, arrived, &theirs) == LIFE_OK, "their papers read");
+  check(theirs.permanent == 0, "a visa is not permanent");
+  check(theirs.expires_minute > 0, "a visa runs out");
+  check(theirs.departed == 1, "somebody on their way here is not here yet");
+  check(theirs.hours_cap == 20, "a student's hours are capped");
+  check(life_person_depart(world, arrived, 1) == LIFE_INVALID, "nobody leaves a place they have not reached");
+
+  /* The words themselves, which the engine ships rather than leaving to a
+   * bundle somebody else has to write. */
+  {
+    life_topic said_topics[8];
+    uint32_t topic_count = life_person_topics(world, person, arrived, 0, said_topics, 8);
+    check(life_line_max_bytes() > 32, "a line buffer has a published size");
+    char said[512];
+    uint32_t spoken = 0;
+    for (uint32_t i = 0; i < topic_count; i++) {
+      uint32_t n = life_line_text(said_topics[i].line_id, said, sizeof said);
+      check(n == strlen(said), "a line is terminated where it says it ends");
+      if (n > 0) spoken++;
+    }
+    if (topic_count > 0) check(spoken > 0, "somebody with something to talk about has words for it");
+  }
+
   life_route routes[32];
   uint32_t route_count = life_world_life_map(world, person, routes, 32);
   check(route_count > 0, "the life map offers a route");

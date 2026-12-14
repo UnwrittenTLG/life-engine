@@ -36,8 +36,9 @@ pub const Hardship = enum(u8) {
     disaster,
     fraud_victim,
     food_insecurity,
+    loss_of_status,
 
-    pub const count: usize = 23;
+    pub const count: usize = 24;
 
     pub fn label(h: Hardship) []const u8 {
         return switch (h) {
@@ -64,6 +65,7 @@ pub const Hardship = enum(u8) {
             .disaster => "a disaster",
             .fraud_victim => "money taken by a scam",
             .food_insecurity => "not enough food in the house",
+            .loss_of_status => "no permission to be here",
         };
     }
 };
@@ -91,8 +93,9 @@ pub const Pressure = enum(u8) {
     discriminatory_actor,
     service_separation,
     no_transport,
+    no_legal_status,
 
-    pub const count: usize = 20;
+    pub const count: usize = 21;
 
     pub fn label(self: Pressure) []const u8 {
         return switch (self) {
@@ -116,6 +119,7 @@ pub const Pressure = enum(u8) {
             .discriminatory_actor => "somebody treating them worse",
             .service_separation => "leaving the service",
             .no_transport => "no way to get there",
+            .no_legal_status => "no permission to be here",
         };
     }
 };
@@ -199,8 +203,15 @@ pub const Exit = enum(u8) {
     food_assistance,
     food_bank,
     school_meals,
+    legal_representation,
+    status_relief,
+    deferred_action,
+    family_petition,
+    work_petition,
+    departure_on_own_terms,
+    credential_recognition,
 
-    pub const count: usize = 76;
+    pub const count: usize = 83;
 
     pub fn label(self: Exit) []const u8 {
         return switch (self) {
@@ -281,6 +292,13 @@ pub const Exit = enum(u8) {
             .food_assistance => "nutrition assistance",
             .food_bank => "a food bank",
             .school_meals => "school meals",
+            .legal_representation => "a lawyer",
+            .status_relief => "arguing the case",
+            .deferred_action => "a decision not to act, for now",
+            .family_petition => "a family petition",
+            .work_petition => "an employer who files",
+            .departure_on_own_terms => "leaving on their own terms",
+            .credential_recognition => "a qualification finally recognised",
         };
     }
 };
@@ -371,6 +389,10 @@ pub const table = [_]Definition{
     row(.caregiving_load, &.{ .care_obligation, .income_below_costs, .no_support_network }, 1, &.{ .respite_care, .paid_care, .siblings_sharing, .assistance_programme, .reduced_load }, .job_loss, 24, false),
     row(.disaster, &.{ .regional_shock, .no_savings_buffer, .no_insurance }, 1, &.{ .insurance_claim, .emergency_assistance, .rebuild, .relocation, .household_support }, .housing_instability, 6, false),
     row(.fraud_victim, &.{ .no_savings_buffer, .no_support_network }, 1, &.{ .dispute, .fraud_report, .recovery_over_time, .rebuilt_credit }, .bankruptcy, 18, false),
+    // No permission to be here. A conjunction like every other row: losing a
+    // status is one pressure and living with it is another, and the exits are
+    // the real ones rather than a wish.
+    row(.loss_of_status, &.{ .no_legal_status, .sustained_stress, .lost_work, .discriminatory_actor, .record_in_the_way }, 2, &.{ .status_relief, .legal_representation, .deferred_action, .family_petition, .work_petition, .departure_on_own_terms }, .job_loss, 14, true),
     row(.food_insecurity, &.{ .income_below_costs, .no_savings_buffer, .lost_work, .no_transport }, 2, &.{ .food_assistance, .food_bank, .school_meals, .household_support, .income_recovery }, .none, 0, false),
 };
 
@@ -503,6 +525,15 @@ pub fn requirementFor(exit: Exit) Requirement {
         .insurance_claim => .{ .months = 3, .needs_an_institution = true },
         .rebuild => .{ .money_cents = 800_000, .months = 9 },
         .school_meals => .{ .needs_an_institution = true },
+        .legal_representation => .{ .money_cents = 900_000, .months = 3, .needs_an_institution = true },
+        // Arguing it alone asks for neither money nor anybody, which is the
+        // only reason somebody with nothing is not simply stuck.
+        .status_relief => .{ .months = 18, .needs_an_institution = true },
+        .deferred_action => .{ .money_cents = 55_500, .months = 5, .needs_an_institution = true },
+        .family_petition => .{ .money_cents = 153_500, .months = 24, .needs_a_person = true },
+        .work_petition => .{ .money_cents = 400_000, .months = 18, .needs_a_person = true },
+        .departure_on_own_terms => .{ .months = 2 },
+        .credential_recognition => .{ .money_cents = 120_000, .months = 9, .needs_an_institution = true, .needs_a_credential = true },
     };
 }
 

@@ -60,8 +60,11 @@ pub const Account = enum(u8) {
     taxes,
     discretionary,
     business_cost,
+    /// What it costs to be permitted to be somewhere: filing fees, renewals,
+    /// and a lawyer. Money that buys nothing else.
+    fees,
 
-    pub const count: usize = 36;
+    pub const count: usize = 37;
 
     pub fn isAsset(a: Account) bool {
         return @intFromEnum(a) <= @intFromEnum(Account.business_equity);
@@ -119,6 +122,7 @@ pub const Account = enum(u8) {
             .taxes => "taxes",
             .discretionary => "discretionary",
             .business_cost => "business cost",
+            .fees => "fees",
         };
     }
 };

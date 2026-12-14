@@ -32,6 +32,7 @@ const care_mod = @import("../health/care.zig");
 const mind_mod = @import("../health/mind.zig");
 const justice_mod = @import("../civic/justice.zig");
 const military_mod = @import("../civic/military.zig");
+const immigration_mod = @import("../civic/immigration.zig");
 const hardship_mod = @import("../event/hardship.zig");
 const labour_mod = @import("../population/labour.zig");
 const marriage_mod = @import("../social/marriage.zig");
@@ -234,6 +235,10 @@ pub const BirthDesc = struct {
     /// Create the parents too, when the host has not. A life needs a house to
     /// have come from even when nobody is going to play them.
     synthesise_parents: bool = true,
+    /// Set when the life does not begin in the setting. The person is born
+    /// abroad and arrives at the age the arrival names, which is the point
+    /// their standing here starts mattering.
+    arrival: ?immigration_mod.Arrival = null,
 };
 
 /// What a person is doing for work, held per person.
@@ -331,6 +336,10 @@ pub const World = struct {
     /// childhood is being spent when it is not at home.
     marriage: []marriage_mod.Marriage,
     standing: []reputation_mod.Standing,
+    /// Who is permitted to be here, on what terms and for how long. Everybody
+    /// has one of these; for most of the country it says citizen by birth and
+    /// is never read again.
+    papers: []immigration_mod.Standing,
     placement: []placement_mod.Placement,
     /// One rota per household, because chores are a household's argument
     /// rather than a person's.
@@ -381,6 +390,7 @@ pub const World = struct {
             .service = undefined,
             .marriage = undefined,
             .standing = undefined,
+            .papers = undefined,
             .placement = undefined,
             .rotas = undefined,
         };
@@ -431,12 +441,15 @@ pub const World = struct {
         errdefer gpa.free(self.marriage);
         self.standing = try gpa.alloc(reputation_mod.Standing, config.people);
         errdefer gpa.free(self.standing);
+        self.papers = try gpa.alloc(immigration_mod.Standing, config.people);
+        errdefer gpa.free(self.papers);
         self.placement = try gpa.alloc(placement_mod.Placement, config.people);
         errdefer gpa.free(self.placement);
         self.rotas = try gpa.alloc(chores_mod.Rota, config.households);
 
         @memset(self.marriage, .{});
         @memset(self.standing, .{});
+        @memset(self.papers, .{});
         @memset(self.placement, .{});
         @memset(self.rotas, .{});
         @memset(self.employment, .{});
@@ -463,6 +476,7 @@ pub const World = struct {
         gpa.free(self.rotas);
         gpa.free(self.placement);
         gpa.free(self.standing);
+        gpa.free(self.papers);
         gpa.free(self.marriage);
         gpa.free(self.service);
         gpa.free(self.attendance);
@@ -586,6 +600,29 @@ pub const World = struct {
         const child = try self.people.spawn(minute);
         const ci = self.people.resolve(child).?;
         self.people.region[ci] = desc.region;
+
+        // Standing. Born here is a citizen whatever the parents hold, which is
+        // the fact that puts a citizen child in a household that can be taken
+        // apart. Born elsewhere starts on whatever got them in.
+        if (desc.arrival) |arrival| {
+            const duration = arrival.status.durationMonths();
+            self.papers[ci] = .{
+                .status = arrival.status,
+                .origin = arrival.origin,
+                .sponsor = arrival.sponsor,
+                .expires_minute = if (duration == 0) 0 else minute +
+                    @as(u64, duration) * 30 * calendar.minutes_per_day,
+                .working_without_permission = arrival.status.worksWithoutPermission(),
+                .arrives_at_age_years = arrival.age_years,
+                // Somebody who arrives as an adult spent those years
+                // elsewhere, and the engine lives them there rather than
+                // pretending the life began at the border.
+                .departed = arrival.age_years > 0,
+                .arrived = arrival.age_years == 0,
+            };
+        } else {
+            self.papers[ci] = .{ .status = .citizen_by_birth };
+        }
 
         var parents: genetics.Parents = .{ .mother = desc.mother, .father = desc.father };
         var house = desc.household;

@@ -47,6 +47,11 @@ pub const Kind = enum(u8) {
     hardship_left,
     decision,
     died,
+    status_granted,
+    status_lost,
+    status_hearing,
+    left_the_country,
+    naturalised,
 
     pub fn label(k: Kind) []const u8 {
         return switch (k) {
@@ -80,6 +85,11 @@ pub const Kind = enum(u8) {
             .hardship_left => "a hardship ended",
             .decision => "a decision",
             .died => "died",
+            .status_granted => "a status granted",
+            .status_lost => "a status lost",
+            .status_hearing => "a hearing",
+            .left_the_country => "left the country",
+            .naturalised => "became a citizen",
         };
     }
 

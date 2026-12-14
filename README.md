@@ -68,8 +68,19 @@ board to the presidency, with signatures, money, endorsements and a budget that
 changes the region a player's own children grow up in. Military service, the
 specialty that translates or does not, and the veteran transition.
 
-**Adversity.** Twenty-two hardship states, each with its entry conjunction and
-its exits. The type makes the policy mechanical: a row cannot be written without
+**Standing.** Who is permitted to be here, on what terms and for how long.
+Statuses that expire, renew, are refused, or are withdrawn for everybody holding
+them at once. A queue measured against where somebody was born, which for some
+origins is longer than a working life. Work tied to one employer, hours capped,
+and the sixty days that follow losing the job a visa depended on. Work without
+permission, paid in cash, building no entitlement to anything later. Removal
+proceedings stage by stage with every relief that applies argued at the hearing,
+where representation changes the outcome more than any other single fact.
+Naturalisation, renunciation, leaving on their own terms, and a life that
+carries on outside the setting: rebuilt, struggling, better off, or a family
+still in two places.
+
+**Adversity.** Hardship states, each with its entry conjunction and its exits. The type makes the policy mechanical: a row cannot be written without
 its exits, at least one exit always asks for neither money nor another person,
 and compounding runs on a clock a player can read.
 
@@ -86,16 +97,29 @@ player moving would be a bad idea for them specifically. A content validator
 that holds the engine's own content to the same bar as anything a designer
 writes.
 
-## What the engine deliberately leaves to a host
+**Words.** The engine ships its own. The selector picks a topic, a register and
+a dialect; `life_line_text` returns the sentence, composed from authored
+fragments so a few hundred written pieces produce tens of thousands of lines,
+written into the caller's buffer with nothing allocated. A host with its own
+bundle keys it on the same line id and ignores the built-in one.
 
-Rendering, audio, input, navigation and the world's geometry. Generated prose:
-the engine selects a topic and a line address, and a host that wants words
-writes or generates them. File handling: a snapshot is a byte slice and the host
-owns the file.
+## Where the engine stops
+
+The engine is the simulation and nothing else. Rendering, audio, input,
+navigation and the world's geometry belong to the game layer above it, which is
+its own work with its own roadmap rather than a gap here. A snapshot crosses the
+boundary as a byte slice because the engine performs no file IO at all: that is
+what makes it the same engine on a console, in a browser tab and inside a test,
+and it is a property the determinism gates depend on.
+
+## Roadmap
+
+[ROADMAP.md](ROADMAP.md) is the list, ticked as each thing is built, tested
+and measured. Nothing in it is deferred to a host.
 
 ## Build and gates
 
-Zig 0.17.1, pinned in `.zigversion` and `build.zig.zon` and nowhere else.
+Zig version, pinned in `.zigversion` and `build.zig.zon` and nowhere else.
 
 ```
 zig build gate                      every gate below, in the order that fails fastest

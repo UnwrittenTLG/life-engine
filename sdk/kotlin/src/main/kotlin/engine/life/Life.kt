@@ -69,6 +69,61 @@ data class Hardship(
     val hasAWayOut: Boolean get() = exits.isNotEmpty()
 }
 
+/**
+ * Who is permitted to be here, on what terms and for how long. For most of the
+ * country this says citizen by birth and is never read again.
+ */
+data class Papers(
+    val status: Int,
+    val origin: Int,
+    val sponsor: Int,
+    val proceedings: Int,
+    val reliefUsed: Int,
+    val afterLeaving: Int,
+    val mayWork: Boolean,
+    val tiedToOneEmployer: Boolean,
+    val worksWithoutPermission: Boolean,
+    val permanent: Boolean,
+    val precarious: Boolean,
+    val departed: Boolean,
+    val arrived: Boolean,
+    val credentialUnrecognised: Boolean,
+    val barYears: Int,
+    val monthsPresent: Int,
+    val queueMonthsRemaining: Int,
+    val expiresMinute: Long,
+    val renewalCostCents: Long,
+    val feesPaidCents: Long,
+    val naturalisationEligible: Boolean,
+    val naturalisationReason: Int,
+)
+
+/**
+ * Everything available to somebody facing removal, with what arguing each one
+ * costs. Never empty while anything applies.
+ */
+data class Relief(
+    val available: IntArray,
+    val costCents: LongArray,
+    val oddsBps: IntArray,
+    val represented: Boolean,
+    val yearsPresent: Int,
+) {
+    val hasAWayOut: Boolean get() = available.isNotEmpty()
+}
+
+/**
+ * A life that does not begin in the setting. The person is born abroad and
+ * arrives at the age named, which is when their standing here starts mattering.
+ */
+data class Arrival(
+    val status: Int,
+    val origin: Int = 0,
+    val sponsor: Int = 0,
+    val ageYears: Int = 0,
+    val fearsReturn: Boolean = false,
+)
+
 /** One reachable route on the Life Map, with what it costs this person. */
 data class Route(
     val destination: Int,
@@ -112,8 +167,18 @@ class World private constructor(private var handle: Long) : AutoCloseable {
         }
     }
 
-    fun beginLife(region: Int = 1, householdIncomeCents: Int = 280_000): Long =
-        nativeBeginLife(handle, region, householdIncomeCents)
+    fun beginLife(region: Int = 1, householdIncomeCents: Int = 280_000, arrival: Arrival? = null): Long =
+        nativeBeginLife(
+            handle,
+            region,
+            householdIncomeCents,
+            arrival?.status ?: 0,
+            arrival?.origin ?: 0,
+            arrival?.sponsor ?: 0,
+            arrival?.ageYears ?: 0,
+            arrival != null && arrival.fearsReturn,
+            arrival != null,
+        )
 
     /**
      * Advances by whole in-game minutes. Hand the measured cost back with
@@ -137,6 +202,15 @@ class World private constructor(private var handle: Long) : AutoCloseable {
     fun hardship(person: Long): Hardship = nativeHardship(handle, person)
         ?: throw LifeException(-3, "no such person")
 
+    fun papers(person: Long): Papers = nativePapers(handle, person)
+        ?: throw LifeException(-3, "no such person")
+
+    fun relief(person: Long): Relief = nativeRelief(handle, person)
+        ?: throw LifeException(-3, "no such person")
+
+    /** Leaving, either way. Voluntary avoids the longest bar on returning. */
+    fun depart(person: Long, voluntary: Boolean) = nativeDepart(handle, person, voluntary)
+
     fun lifeMap(person: Long, limit: Int = 32): List<Route> =
         nativeLifeMap(handle, person, limit).toList()
 
@@ -151,12 +225,29 @@ class World private constructor(private var handle: Long) : AutoCloseable {
     fun hardshipLabel(id: Int): String = nativeHardshipLabel(id)
     fun exitLabel(id: Int): String = nativeExitLabel(id)
     fun lifeStateLabel(id: Int): String = nativeLifeStateLabel(id)
+    fun statusLabel(id: Int): String = nativeStatusLabel(id)
+    fun originLabel(id: Int): String = nativeOriginLabel(id)
+    fun sponsorLabel(id: Int): String = nativeSponsorLabel(id)
+    fun proceedingsLabel(id: Int): String = nativeProceedingsLabel(id)
+    fun reliefLabel(id: Int): String = nativeReliefLabel(id)
+    fun statusLossLabel(id: Int): String = nativeStatusLossLabel(id)
+    fun afterLeavingLabel(id: Int): String = nativeAfterLeavingLabel(id)
 
     // The JNI layer carries no logic. Every one of these is a direct call into
     // the C ABI, generated from the header, with the status turned into a null
     // or an exception at this boundary and nowhere else.
     private external fun nativeDestroy(handle: Long)
-    private external fun nativeBeginLife(handle: Long, region: Int, income: Int): Long
+    private external fun nativeBeginLife(
+        handle: Long,
+        region: Int,
+        income: Int,
+        arrivalStatus: Int,
+        arrivalOrigin: Int,
+        arrivalSponsor: Int,
+        arrivalAgeYears: Int,
+        arrivalFearsReturn: Boolean,
+        beginsOutside: Boolean,
+    ): Long
     private external fun nativeAdvance(handle: Long, minutes: Long): Int
     private external fun nativeReportStep(handle: Long, nanoseconds: Long)
     private external fun nativeAlive(handle: Long, person: Long): Boolean
@@ -172,4 +263,14 @@ class World private constructor(private var handle: Long) : AutoCloseable {
     private external fun nativeHardshipLabel(id: Int): String
     private external fun nativeExitLabel(id: Int): String
     private external fun nativeLifeStateLabel(id: Int): String
+    private external fun nativePapers(handle: Long, person: Long): Papers?
+    private external fun nativeRelief(handle: Long, person: Long): Relief?
+    private external fun nativeDepart(handle: Long, person: Long, voluntary: Boolean)
+    private external fun nativeStatusLabel(id: Int): String
+    private external fun nativeOriginLabel(id: Int): String
+    private external fun nativeSponsorLabel(id: Int): String
+    private external fun nativeProceedingsLabel(id: Int): String
+    private external fun nativeReliefLabel(id: Int): String
+    private external fun nativeStatusLossLabel(id: Int): String
+    private external fun nativeAfterLeavingLabel(id: Int): String
 }

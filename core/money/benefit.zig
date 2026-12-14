@@ -98,6 +98,11 @@ pub const Situation = struct {
     prior_wage_cents: Cents = 0,
     liquid_assets_cents: Cents = 0,
     housing_cost_cents: Cents = 0,
+    /// Whether the person is lawfully present. Most of these programmes are
+    /// closed to somebody who is not, and a household where the children
+    /// qualify and the parents do not is the common case rather than the
+    /// strange one.
+    lawfully_present: bool = true,
 };
 
 /// The monthly poverty line by household size, in cents. One figure per size
@@ -126,6 +131,7 @@ pub const Eligibility = struct {
         not_out_of_work,
         not_a_veteran,
         not_disabled,
+        not_lawfully_present,
 
         pub fn label(r: Reason) []const u8 {
             return switch (r) {
@@ -135,6 +141,7 @@ pub const Eligibility = struct {
                 .no_qualifying_work => "there is not enough covered work",
                 .not_the_right_age => "the age does not qualify",
                 .no_children => "there are no children in the household",
+                .not_lawfully_present => "the programme is closed to somebody without status",
                 .not_out_of_work => "the work did not end in a qualifying way",
                 .not_a_veteran => "there is no qualifying service",
                 .not_disabled => "there is no qualifying condition",
@@ -153,6 +160,16 @@ fn ratioToPovertyBps(situation: Situation) i64 {
 /// would happen without anything changing.
 pub fn test_(program: Program, situation: Situation) Eligibility {
     const ratio = ratioToPovertyBps(situation);
+
+    // Most of this is closed to somebody without status. Emergency help is
+    // not, and neither is anything a citizen child in the household qualifies
+    // for in their own right.
+    if (!situation.lawfully_present) {
+        switch (program) {
+            .emergency_assistance, .nutrition, .childcare_subsidy => {},
+            else => return .{ .reason = .not_lawfully_present },
+        }
+    }
 
     return switch (program) {
         .unemployment => blk: {
@@ -397,4 +414,28 @@ test "waits and recertification are stated for every program" {
         if (program != .earned_income_credit) try testing.expect(program.waitDays() > 0);
     }
     try testing.expect(Program.housing_voucher.waitDays() > Program.emergency_assistance.waitDays());
+}
+
+test "most of this is closed to somebody without status and emergency help is not" {
+    const poor: Situation = .{
+        .income_cents = 90_000,
+        .household_size = 4,
+        .children = 2,
+        .lawfully_present = false,
+        .laid_off = true,
+        .covered_quarters = 20,
+        .prior_wage_cents = 300_000,
+    };
+    try std.testing.expectEqual(Eligibility.Reason.not_lawfully_present, test_(.unemployment, poor).reason);
+    try std.testing.expectEqual(Eligibility.Reason.not_lawfully_present, test_(.medicaid, poor).reason);
+    try std.testing.expectEqual(Eligibility.Reason.not_lawfully_present, test_(.housing_voucher, poor).reason);
+    // Emergency help and what the children in the household qualify for in
+    // their own right stay open.
+    try std.testing.expect(test_(.nutrition, poor).reason != .not_lawfully_present);
+    try std.testing.expect(test_(.emergency_assistance, poor).reason != .not_lawfully_present);
+
+    // The same household lawfully present gets the insurance it paid for.
+    var lawful = poor;
+    lawful.lawfully_present = true;
+    try std.testing.expect(test_(.unemployment, lawful).eligible);
 }

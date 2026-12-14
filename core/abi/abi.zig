@@ -29,9 +29,11 @@ const lifemap = @import("../timeline/lifemap.zig");
 const branch_mod = @import("../timeline/branch.zig");
 const topic_mod = @import("../dialogue/topic.zig");
 const select_mod = @import("../dialogue/select.zig");
+const lines_mod = @import("../dialogue/lines.zig");
 const credential_mod = @import("../school/credential.zig");
 const marriage_mod = @import("../social/marriage.zig");
 const placement_mod = @import("../household/placement.zig");
+const immigration_mod = @import("../civic/immigration.zig");
 const reputation_mod = @import("../social/reputation.zig");
 const parenthood_mod = @import("../social/parenthood.zig");
 const chores_mod = @import("../household/chores.zig");
@@ -117,6 +119,18 @@ pub const abi_functions = [_][]const u8{
     "life_chore_label",
     "life_parenthood_label",
     "life_care_support_label",
+    "life_person_papers",
+    "life_person_relief",
+    "life_person_depart",
+    "life_status_label",
+    "life_origin_label",
+    "life_sponsor_label",
+    "life_proceedings_label",
+    "life_relief_label",
+    "life_status_loss_label",
+    "life_after_leaving_label",
+    "life_line_text",
+    "life_line_max_bytes",
 };
 
 /// The structs that cross the boundary. Their layouts are asserted below and
@@ -144,6 +158,8 @@ pub const abi_surface_types = [_]type{
     FamilyView,
     PlacementView,
     StandingView,
+    PapersView,
+    ReliefView,
 };
 
 fn surfaceFieldCount() u32 {
@@ -238,6 +254,13 @@ pub const BirthDesc = extern struct {
     region: u16 = 1,
     tenure: u8 = @intFromEnum(household_mod.Tenure.renting),
     synthesise_parents: u8 = 1,
+    /// Set when the life begins outside the setting. Zero leaves it here.
+    arrival_status: u8 = 0,
+    arrival_origin: u8 = 0,
+    arrival_sponsor: u8 = 0,
+    arrival_age_years: u8 = 0,
+    arrival_fears_return: u8 = 0,
+    begins_outside: u8 = 0,
 };
 
 pub const TickReport = extern struct {
@@ -458,8 +481,9 @@ pub const RouteView = extern struct {
 pub const TopicView = extern struct {
     weight: i32 = 0,
     topic: u8 = 0,
-    /// The line address the engine selected, which a host looks up in its own
-    /// authored bundle. See life_topic_label for the subject itself.
+    /// The line address the engine selected. The engine's own words for it are
+    /// read with life_line_text; a host with its own authored bundle can key
+    /// that bundle on this instead.
     line_id: u32 = 0,
 };
 
@@ -523,6 +547,54 @@ pub const StandingView = extern struct {
     best_circle: u8 = 0,
     worst_circle: u8 = 0,
     dating_pool: i32 = 0,
+};
+
+/// Who is permitted to be here, on what terms and for how long. For most of
+/// the country this says citizen by birth and is never read again.
+pub const PapersView = extern struct {
+    status: u8 = 0,  // life_status_label names it
+    origin: u8 = 0,  // life_origin_label names it
+    sponsor: u8 = 0,  // life_sponsor_label names it
+    proceedings: u8 = 0,  // life_proceedings_label names it
+    relief_used: u8 = 0,  // life_relief_label names it
+    after_leaving: u8 = 0,  // life_after_leaving_label names it
+    may_work: u8 = 0,
+    tied_to_one_employer: u8 = 0,
+    works_without_permission: u8 = 0,
+    permanent: u8 = 0,
+    precarious: u8 = 0,
+    departed: u8 = 0,
+    arrived: u8 = 0,
+    credential_unrecognised: u8 = 0,
+    renewal_refused: u8 = 0,
+    bar_years: u8 = 0,
+    hours_cap: u8 = 0,
+    renewals: u16 = 0,
+    months_present: u32 = 0,
+    months_in_queue: u32 = 0,
+    /// Months still to wait in the queue, or the sentinel when nobody is
+    /// sponsoring and there is no queue to stand in.
+    queue_months_remaining: u32 = 0,
+    months_in_proceedings: u16 = 0,
+    arrives_at_age_years: u8 = 0,
+    naturalisation_reason: u8 = 0,
+    naturalisation_eligible: u8 = 0,
+    expires_minute: u64 = 0,
+    renewal_cost_cents: i64 = 0,
+    fees_paid_cents: i64 = 0,
+    naturalisation_cost_cents: i64 = 0,
+};
+
+/// Everything available to somebody facing removal, with what arguing each one
+/// costs. Never empty while anything applies, and plainly empty when nothing
+/// does.
+pub const ReliefView = extern struct {
+    available: [immigration_mod.Relief.count]u8 = @splat(0),
+    cost_cents: [immigration_mod.Relief.count]i64 = @splat(0),
+    odds_bps: [immigration_mod.Relief.count]i32 = @splat(0),
+    count: u8 = 0,
+    represented: u8 = 0,
+    years_present: u16 = 0,
 };
 
 pub const DateParts = extern struct {
@@ -599,6 +671,13 @@ pub export fn life_world_begin_life(world: ?*World, desc: ?*const BirthDesc, out
         .father = d.father,
         .household = d.household,
         .synthesise_parents = d.synthesise_parents != 0,
+        .arrival = if (d.begins_outside != 0) .{
+            .status = @enumFromInt(@min(d.arrival_status, immigration_mod.Status.count - 1)),
+            .origin = @enumFromInt(@min(d.arrival_origin, immigration_mod.Origin.count - 1)),
+            .sponsor = @enumFromInt(@min(d.arrival_sponsor, immigration_mod.Sponsor.count - 1)),
+            .age_years = d.arrival_age_years,
+            .fears_return = d.arrival_fears_return != 0,
+        } else null,
     }) catch |err| return statusOf(err);
     slot.* = person;
     return .ok;
@@ -1037,6 +1116,116 @@ pub export fn life_person_placement(world: ?*const World, person: u64, out: ?*Pl
     return .ok;
 }
 
+pub export fn life_person_papers(world: ?*const World, person: u64, out: ?*PapersView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const papers = w.papers[idx];
+    const circumstances = living.circumstancesOf(w, person, idx);
+    const naturalisation = immigration_mod.naturalisationEligible(papers, circumstances);
+
+    slot.* = .{
+        .status = @intFromEnum(papers.status),
+        .origin = @intFromEnum(papers.origin),
+        .sponsor = @intFromEnum(papers.sponsor),
+        .proceedings = @intFromEnum(papers.proceedings),
+        .relief_used = @intFromEnum(papers.relief_used),
+        .after_leaving = @intFromEnum(papers.after),
+        .may_work = @intFromBool(papers.status.mayWork()),
+        .tied_to_one_employer = @intFromBool(papers.status.tiedToOneEmployer()),
+        .works_without_permission = @intFromBool(papers.status.worksWithoutPermission()),
+        .permanent = @intFromBool(papers.status.permanent()),
+        .precarious = @intFromBool(papers.precarious()),
+        .departed = @intFromBool(papers.departed),
+        .arrived = @intFromBool(papers.arrived),
+        .credential_unrecognised = @intFromBool(papers.credential_unrecognised),
+        .renewal_refused = @intFromBool(papers.renewal_refused),
+        .bar_years = papers.bar_years,
+        .hours_cap = papers.status.hoursCap(),
+        .renewals = papers.renewals,
+        .months_present = papers.months_present,
+        .months_in_queue = papers.months_in_queue,
+        .queue_months_remaining = immigration_mod.queueMonthsRemaining(papers),
+        .months_in_proceedings = papers.months_in_proceedings,
+        .arrives_at_age_years = papers.arrives_at_age_years,
+        .naturalisation_reason = @intFromEnum(naturalisation.reason),
+        .naturalisation_eligible = @intFromBool(naturalisation.eligible),
+        .expires_minute = papers.expires_minute,
+        .renewal_cost_cents = papers.status.renewalCostCents(),
+        .fees_paid_cents = papers.fees_paid_cents,
+        .naturalisation_cost_cents = naturalisation.cost_cents,
+    };
+    return .ok;
+}
+
+pub export fn life_person_relief(world: ?*const World, person: u64, out: ?*ReliefView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const circumstances = living.circumstancesOf(w, person, idx);
+
+    var options: [immigration_mod.Relief.count]immigration_mod.Relief = undefined;
+    const n = immigration_mod.reliefAvailable(w.papers[idx], circumstances, &options);
+    var view: ReliefView = .{
+        .count = @intCast(n),
+        .represented = @intFromBool(circumstances.represented),
+        .years_present = circumstances.years_present,
+    };
+    for (options[0..n], 0..) |relief, i| {
+        view.available[i] = @intFromEnum(relief);
+        view.cost_cents[i] = relief.legalCostCents();
+        view.odds_bps[i] = @intCast(relief.successBps());
+    }
+    slot.* = view;
+    return .ok;
+}
+
+/// Leaving, either way. A host calls this when a player decides to go rather
+/// than wait for an order, which is a real decision with a real consequence:
+/// no bar, and a life that carries on somewhere else.
+pub export fn life_person_depart(world: ?*World, person: u64, voluntary: u8) Status {
+    const w = world orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    if (w.papers[idx].departed) return .invalid;
+    living.depart(w, person, idx, if (voluntary != 0) .departed_voluntarily else .removed);
+    return .ok;
+}
+
+pub export fn life_status_label(status: u8) [*:0]const u8 {
+    if (status >= immigration_mod.Status.count) return cstr("unknown");
+    return cstr(immigration_mod.Status.label(@enumFromInt(status)));
+}
+
+pub export fn life_origin_label(origin: u8) [*:0]const u8 {
+    if (origin >= immigration_mod.Origin.count) return cstr("unknown");
+    return cstr(immigration_mod.Origin.label(@enumFromInt(origin)));
+}
+
+pub export fn life_sponsor_label(sponsor: u8) [*:0]const u8 {
+    if (sponsor >= immigration_mod.Sponsor.count) return cstr("unknown");
+    return cstr(immigration_mod.Sponsor.label(@enumFromInt(sponsor)));
+}
+
+pub export fn life_proceedings_label(stage: u8) [*:0]const u8 {
+    if (stage >= immigration_mod.Proceedings.count) return cstr("unknown");
+    return cstr(immigration_mod.Proceedings.label(@enumFromInt(stage)));
+}
+
+pub export fn life_relief_label(relief: u8) [*:0]const u8 {
+    if (relief >= immigration_mod.Relief.count) return cstr("unknown");
+    return cstr(immigration_mod.Relief.label(@enumFromInt(relief)));
+}
+
+pub export fn life_status_loss_label(reason: u8) [*:0]const u8 {
+    if (reason >= immigration_mod.LossReason.count) return cstr("unknown");
+    return cstr(immigration_mod.LossReason.label(@enumFromInt(reason)));
+}
+
+pub export fn life_after_leaving_label(after: u8) [*:0]const u8 {
+    if (after >= immigration_mod.AfterLeaving.count) return cstr("unknown");
+    return cstr(immigration_mod.AfterLeaving.label(@enumFromInt(after)));
+}
+
 pub export fn life_person_standing(world: ?*const World, person: u64, out: ?*StandingView) Status {
     const w = world orelse return .invalid;
     const slot = out orelse return .invalid;
@@ -1370,6 +1559,25 @@ pub export fn life_person_topics(
         buf[i] = .{ .weight = entry.weight, .topic = @intFromEnum(entry.topic), .line_id = line.id() };
     }
     return @intCast(wanted);
+}
+
+/// What somebody actually says, written into the caller's buffer and
+/// terminated. The engine ships its own words: a host that wants different
+/// ones keys its bundle on the same line id and ignores this.
+pub export fn life_line_text(line_id: u32, out: ?[*]u8, capacity: u32) u32 {
+    const buf = out orelse return 0;
+    if (capacity == 0) return 0;
+    var scratch: [lines_mod.max_bytes]u8 = undefined;
+    const text = lines_mod.render(select_mod.Line.fromId(line_id), &scratch);
+    const room = @min(@as(usize, capacity) - 1, text.len);
+    @memcpy(buf[0..room], text[0..room]);
+    buf[room] = 0;
+    return @intCast(room);
+}
+
+/// The buffer size that is always enough, so a host sizes one once.
+pub export fn life_line_max_bytes() u32 {
+    return @intCast(lines_mod.max_bytes + 1);
 }
 
 pub export fn life_occupation_title(occupation_id: u16) [*:0]const u8 {

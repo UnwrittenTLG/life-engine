@@ -31,6 +31,7 @@ const care_mod = @import("../health/care.zig");
 const mind_mod = @import("../health/mind.zig");
 const hardship_mod = @import("../event/hardship.zig");
 const justice_mod = @import("../civic/justice.zig");
+const immigration_mod = @import("../civic/immigration.zig");
 const event_mod = @import("../event/event.zig");
 const labour_mod = @import("../population/labour.zig");
 const household_mod = @import("../household/household.zig");
@@ -389,6 +390,15 @@ pub fn jobSearch(world: *World, person: Id, idx: u32) void {
     employment.searching = true;
     employment.months_searching +|= 1;
 
+    // Whether they are permitted to work here at all. Somebody without
+    // permission still works, because people do: cash, no insurance, no
+    // record of it, and about two thirds of the going rate. Somebody who is
+    // not permitted to work at all and will not risk it takes nothing.
+    const papers = world.papers[idx];
+    if (!papers.status.mayWork()) {
+        if (!papers.status.worksWithoutPermission()) return;
+    }
+
     const candidate = candidateOf(world, idx);
     const market = world.markets[@min(world.people.region[idx], world.markets.len - 1)];
 
@@ -450,7 +460,17 @@ pub fn jobSearch(world: *World, person: Id, idx: u32) void {
     const result = hire.interview(occupation, application, interview, interviewer, world.config.seed, person, world.clock.tick);
     if (!result.passed) return;
 
-    const offer = hire.offerFor(occupation, candidate, result, occupation.hours_per_week);
+    var offer = hire.offerFor(occupation, candidate, result, occupation.hours_per_week);
+    if (papers.status.worksWithoutPermission()) {
+        // Cash, under the rate, and none of it counts toward a pension, a
+        // benefit or a mortgage later.
+        offer.monthly_wage_cents = @divTrunc(offer.monthly_wage_cents * 65, 100);
+    }
+    const cap = papers.status.hoursCap();
+    if (offer.hours_per_week > cap) {
+        offer.monthly_wage_cents = @divTrunc(offer.monthly_wage_cents * @as(Cents, cap), @as(Cents, offer.hours_per_week));
+        offer.hours_per_week = cap;
+    }
     employment.occupation_id = occupation.id;
     employment.employer = world.people.region[idx] + 1;
     employment.monthly_wage_cents = offer.monthly_wage_cents;
@@ -462,7 +482,9 @@ pub fn jobSearch(world: *World, person: Id, idx: u32) void {
     employment.separation = .none;
     world.attendance[idx] = .{ .paid_leave_remaining = occupation.paid_leave_days };
 
-    if (occupation.health_insurance and world.finance[idx].coverage == .none) {
+    if (occupation.health_insurance and world.finance[idx].coverage == .none and
+        !papers.status.worksWithoutPermission())
+    {
         world.finance[idx].coverage = .employer;
     }
     record(world, person, idx, .hired, occupation.id, store_mod.nobody);
@@ -585,6 +607,15 @@ pub fn separate(world: *World, person: Id, idx: u32, how: shift_mod.Separation) 
 /// mind, roll the health, and see where the hardships stand.
 pub fn month(world: *World, person: Id, idx: u32) void {
     const years = aging.ageYears(world.people.born_minute[idx], world.clock.now);
+
+    // A life that is not in the setting still runs. Somebody on their way here
+    // is growing up somewhere else, and somebody who has left is living there;
+    // health, family and age happen either way, and this country's payroll,
+    // schools and assistance do not.
+    if (world.papers[idx].departed) {
+        abroadMonth(world, person, idx, years);
+        return;
+    }
     const region = region_mod.byId(world.people.region[idx]);
     const employment = &world.employment[idx];
     const finance = &world.finance[idx];
@@ -600,7 +631,12 @@ pub fn month(world: *World, person: Id, idx: u32) void {
         employment.months_in_role +|= 1;
         employment.total_experience_months +|= 1;
         employment.family_experience_months +|= 1;
-        finance.covered_quarters = @min(finance.covered_quarters + 1, 160);
+        // Work paid in cash builds no entitlement. Years of it count for
+        // nothing when a pension or a benefit is finally worked out, which is
+        // the part people find out about last.
+        if (!world.papers[idx].working_without_permission) {
+            finance.covered_quarters = @min(finance.covered_quarters + 1, 160);
+        }
     }
 
     // Withholding, which is why a refund is the common outcome.
@@ -722,6 +758,7 @@ pub fn month(world: *World, person: Id, idx: u32) void {
         .housing_cost_cents = if (household) |h| h.housing_cost_cents else 0,
         .disabled = world.health[idx].has(.mobility_impairment) or world.health[idx].has(.cognitive_impairment),
         .veteran = world.service[idx].discharge != .none,
+        .lawfully_present = !world.papers[idx].status.worksWithoutPermission(),
     };
     if (years >= 18) {
         var eligible_situation = situation;
@@ -820,6 +857,9 @@ pub fn month(world: *World, person: Id, idx: u32) void {
 
     // What people have heard, and what a month of quiet does to it.
     reputation_mod.month(&world.standing[idx]);
+
+    // Whether they are permitted to be here, and what it takes to stay.
+    immigrationMonth(world, person, idx, years);
 
     // Where the hardships stand.
     hardshipMonth(world, person, idx);
@@ -981,6 +1021,411 @@ fn hardshipMonth(world: *World, person: Id, idx: u32) void {
             progress.* = .{ .hardship = definition.compounds_into, .exits_taken = progress.exits_taken };
         }
     }
+}
+
+/// Circumstances as the immigration routes need them, read off the world
+/// rather than passed in, so no caller can describe somebody wrongly.
+pub fn circumstancesOf(world: *const World, person: Id, idx: u32) immigration_mod.Circumstances {
+    const papers = world.papers[idx];
+    const years_here: u16 = @intCast(@min(@divTrunc(papers.months_present, 12), 120));
+
+    var citizen_spouse = false;
+    var resident_spouse = false;
+    const spouse = world.people.spouse[idx];
+    if (world.people.resolve(spouse)) |si| {
+        const spouse_status = world.papers[si].status;
+        citizen_spouse = spouse_status == .citizen_by_birth or spouse_status == .citizen_naturalised;
+        resident_spouse = spouse_status == .permanent_resident;
+    }
+
+    // A citizen child is the single fact that changes most about a case, and
+    // every child born here is one.
+    var citizen_child = false;
+    var children = world.people.children(person);
+    while (children.next()) |child| {
+        if (world.people.resolve(child)) |cidx| {
+            const child_status = world.papers[cidx].status;
+            if (child_status == .citizen_by_birth or child_status == .citizen_naturalised) {
+                citizen_child = true;
+                break;
+            }
+        }
+    }
+
+    const record_here = world.record[idx];
+    return .{
+        .years_present = years_here,
+        .has_citizen_child = citizen_child,
+        .has_citizen_spouse = citizen_spouse,
+        .has_resident_spouse = resident_spouse,
+        .arrived_as_a_child = papers.arrives_at_age_years < 16 and papers.status != .citizen_by_birth,
+        .has_conviction = record_here.convictions > 0,
+        .has_serious_conviction = record_here.worst_grade == .felony,
+        .fears_return = papers.after == .struggling_there or papers.origin == .decades_long_backlog,
+        .was_a_victim_and_helped = false,
+        .court_found_abandonment = world.placement[idx].placements > 0,
+        .employer_will_sponsor = world.employment[idx].employed() and
+            world.employment[idx].monthly_wage_cents > 450_000,
+        .liquid_cents = world.book.liquid(idx),
+        // A lawyer costs what a lawyer costs, and this is the term that
+        // decides most of these cases.
+        .represented = world.book.liquid(idx) > 600_000,
+    };
+}
+
+/// Standing: expiry, renewal, the queue, a case, and the two ways out of all
+/// of it. Runs for everybody; for a citizen by birth it is one comparison.
+pub fn immigrationMonth(world: *World, person: Id, idx: u32, years: u32) void {
+    const papers = &world.papers[idx];
+    if (papers.status == .citizen_by_birth) return;
+
+    papers.months_present +|= 1;
+    if (papers.sponsor != .none and !papers.status.permanent()) papers.months_in_queue +|= 1;
+
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .household_event);
+
+    // A case in progress is the only thing that matters while it runs.
+    if (papers.proceedings != .none and !papers.proceedings.finished()) {
+        advanceProceedings(world, person, idx);
+        return;
+    }
+
+    // The queue coming good, which for a short queue is a few years and for
+    // the longest is never.
+    if (papers.sponsor != .none and !papers.status.permanent() and
+        immigration_mod.queueMonthsRemaining(papers.*) == 0)
+    {
+        const cost = papers.sponsor.costCents();
+        if (world.book.liquid(idx) >= cost) {
+            _ = world.book.spend(idx, .checking, .fees, cost);
+            papers.fees_paid_cents +|= cost;
+            papers.status = .permanent_resident;
+            papers.expires_minute = 0;
+            papers.renewal_refused = false;
+            papers.working_without_permission = false;
+            papers.months_present = @min(papers.months_present, 1);
+            record(world, person, idx, .status_granted, @intFromEnum(immigration_mod.Status.permanent_resident), store_mod.nobody);
+            world.pressures[idx].clear(.no_legal_status);
+            return;
+        }
+    }
+
+    // Naturalising, which is years, a fee, a test and a decision to take it.
+    if (papers.status.countsTowardNaturalisation()) {
+        const circumstances = circumstancesOf(world, person, idx);
+        const eligibility = immigration_mod.naturalisationEligible(papers.*, circumstances);
+        // Whether they ever apply at all. About half of the people entitled to
+        // naturalise never do: the fee, the paperwork, a country they still
+        // mean to go back to. Drawn once per person rather than rolled every
+        // month, so a long enough life does not make it certain.
+        const ever_applies = rng.chance(
+            rng.derive(world.config.seed, person, 7, .milestone),
+            fixed.fromBps(5400),
+        );
+        if (ever_applies and eligibility.eligible and rng.chance(rng.stream(h, 1), fixed.fromBps(260))) {
+            _ = world.book.spend(idx, .checking, .fees, eligibility.cost_cents);
+            papers.fees_paid_cents +|= eligibility.cost_cents;
+            const study: u16 = if (world.education[idx].holdings.credential == .none) 1 else 4;
+            if (immigration_mod.passesTheTest(
+                study,
+                world.people.aptitudesOf(idx)[@intFromEnum(traits_mod.Aptitude.verbal)],
+                world.config.seed,
+                person,
+                world.clock.tick,
+            )) {
+                papers.status = .citizen_naturalised;
+                papers.expires_minute = 0;
+                record(world, person, idx, .naturalised, 0, store_mod.nobody);
+                reputation_mod.witnessed(&world.standing[idx], .neighbourhood, .achievement, 3);
+            }
+        }
+        return;
+    }
+    if (papers.status.permanent()) return;
+
+    // Losing the job a visa depended on. Sixty days, and the engine counts
+    // them in months because that is the cadence this runs at.
+    if (papers.status.tiedToOneEmployer() and !world.employment[idx].employed()) {
+        if (world.employment[idx].months_searching >= 2) {
+            loseStatus(world, person, idx, .lost_the_job);
+            return;
+        }
+    }
+
+    // A course that ended, which ends the status that paid for being on it.
+    if (papers.status == .student_visa and !world.education[idx].enrolment.active and years >= 18) {
+        loseStatus(world, person, idx, .left_the_programme);
+        return;
+    }
+
+    // A protection that is withdrawn for everybody holding it, by a decision
+    // nobody in the simulation makes and everybody in it lives with.
+    if (papers.status == .temporary_protected or papers.status == .deferred_as_a_child) {
+        if (rng.chance(rng.stream(h, 2), fixed.fromBps(18))) {
+            loseStatus(world, person, idx, .programme_withdrawn);
+            return;
+        }
+    }
+
+    // A claim that has waited years and is finally decided, one way or the
+    // other.
+    if (papers.status == .asylum_pending and papers.months_present > 36) {
+        if (rng.chance(rng.stream(h, 3), fixed.fromBps(150))) {
+            if (rng.chance(rng.stream(h, 4), fixed.fromBps(3400))) {
+                papers.status = .protected;
+                papers.expires_minute = world.clock.now + 12 * 30 * calendar.minutes_per_day;
+                record(world, person, idx, .status_granted, @intFromEnum(immigration_mod.Status.protected), store_mod.nobody);
+            } else {
+                loseStatus(world, person, idx, .claim_denied);
+            }
+            return;
+        }
+    }
+
+    // A felony ends most statuses outright.
+    if (world.record[idx].worst_grade == .felony and papers.precarious()) {
+        if (rng.chance(rng.stream(h, 5), fixed.fromBps(600))) {
+            loseStatus(world, person, idx, .conviction);
+            return;
+        }
+    }
+
+    // Expiry, and the renewal that has to be filed and paid for before it.
+    if (papers.expires_minute != 0 and world.clock.now + 60 * 24 * 60 >= papers.expires_minute) {
+        const cost = papers.status.renewalCostCents();
+        if (world.book.liquid(idx) < cost) {
+            // The fee is why some people lose a status they were entitled to
+            // keep. It is not a metaphor; it is the fee.
+            loseStatus(world, person, idx, .failed_to_file);
+            return;
+        }
+        _ = world.book.spend(idx, .checking, .fees, cost);
+        papers.fees_paid_cents +|= cost;
+        // Refusals happen, and the first anybody hears of one is the letter.
+        if (rng.chance(rng.stream(h, 6), fixed.fromBps(900))) {
+            papers.renewal_refused = true;
+            loseStatus(world, person, idx, .renewal_refused);
+            return;
+        }
+        papers.renewals +|= 1;
+        papers.expires_minute = world.clock.now +
+            @as(u64, papers.status.durationMonths()) * 30 * calendar.minutes_per_day;
+        record(world, person, idx, .status_granted, @intFromEnum(papers.status), store_mod.nobody);
+        return;
+    }
+
+    // Somebody with nothing, who has been here long enough and has a route, is
+    // found by one. Marrying a citizen, a child who turned twenty one, an
+    // employer who filed: the ways out are real and they are slow.
+    if (papers.status.worksWithoutPermission()) {
+        world.pressures[idx].set(.no_legal_status);
+        const circumstances = circumstancesOf(world, person, idx);
+
+        // The deferred route, for somebody brought here as a child and never
+        // asked.
+        if (circumstances.arrived_as_a_child and years >= 15 and years < 40 and
+            papers.status != .out_of_status and
+            rng.chance(rng.stream(h, 7), fixed.fromBps(90)))
+        {
+            papers.status = .deferred_as_a_child;
+            papers.expires_minute = world.clock.now +
+                @as(u64, immigration_mod.Status.deferred_as_a_child.durationMonths()) * 30 * calendar.minutes_per_day;
+            papers.working_without_permission = false;
+            world.pressures[idx].clear(.no_legal_status);
+            record(world, person, idx, .status_granted, @intFromEnum(immigration_mod.Status.deferred_as_a_child), store_mod.nobody);
+            return;
+        }
+
+        if (circumstances.has_citizen_spouse and papers.status != .entered_without_inspection and
+            rng.chance(rng.stream(h, 8), fixed.fromBps(70)))
+        {
+            papers.sponsor = .spouse_citizen;
+            papers.status = .conditional_resident;
+            papers.expires_minute = world.clock.now + 24 * 30 * calendar.minutes_per_day;
+            papers.working_without_permission = false;
+            world.pressures[idx].clear(.no_legal_status);
+            record(world, person, idx, .status_granted, @intFromEnum(immigration_mod.Status.conditional_resident), store_mod.nobody);
+            return;
+        }
+
+        // And the way this ends for some people: being found, and a notice.
+        const exposure = if (world.employment[idx].employed()) fixed.fromBps(30) else fixed.fromBps(18);
+        const stopped = if (world.record[idx].convictions > 0) fixed.fromBps(140) else exposure;
+        if (rng.chance(rng.stream(h, 9), stopped)) {
+            papers.proceedings = .notice_to_appear;
+            papers.months_in_proceedings = 0;
+            record(world, person, idx, .status_hearing, @intFromEnum(immigration_mod.Proceedings.notice_to_appear), store_mod.nobody);
+        }
+    }
+}
+
+/// Losing a status, which is almost never a thing the person did.
+fn loseStatus(world: *World, person: Id, idx: u32, reason: immigration_mod.LossReason) void {
+    const papers = &world.papers[idx];
+    const was = papers.status;
+    papers.status = immigration_mod.afterLosing(was, reason);
+    papers.expires_minute = 0;
+    papers.working_without_permission = papers.status.worksWithoutPermission();
+    record(world, person, idx, .status_lost, @intFromEnum(reason), store_mod.nobody);
+
+    if (papers.status.worksWithoutPermission()) {
+        world.pressures[idx].set(.no_legal_status);
+        world.pressures[idx].set(.sustained_stress);
+        // The job goes with the status for anybody who was working lawfully,
+        // which is how one letter becomes no rent.
+        if (world.employment[idx].employed() and was.mayWork()) {
+            separate(world, person, idx, .position_eliminated);
+        }
+    }
+}
+
+/// A case, stage by stage, with every relief that applies argued before
+/// anything else happens. Years, not months, and the family lives inside them.
+fn advanceProceedings(world: *World, person: Id, idx: u32) void {
+    const papers = &world.papers[idx];
+    papers.months_in_proceedings +|= 1;
+    if (papers.months_in_proceedings < papers.proceedings.months()) return;
+    papers.months_in_proceedings = 0;
+
+    const circumstances = circumstancesOf(world, person, idx);
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .legal_process);
+
+    // Relief is argued at the hearing, once, in the order the law puts it.
+    // Arguing it again at every stage is how a case nobody could win becomes
+    // a case nobody loses.
+    if (papers.proceedings == .merits_hearing) {
+        // Every relief that applies, argued in the order the law puts them.
+        // The list is never empty while anything at all is available.
+        var options: [immigration_mod.Relief.count]immigration_mod.Relief = undefined;
+        const n = immigration_mod.reliefAvailable(papers.*, circumstances, &options);
+        for (options[0..n]) |relief| {
+            if (relief == .voluntary_departure) continue;
+            const cost = relief.legalCostCents();
+            if (circumstances.represented and world.book.liquid(idx) >= cost) {
+                _ = world.book.spend(idx, .checking, .fees, cost);
+                papers.fees_paid_cents +|= cost;
+            }
+            if (!immigration_mod.reliefSucceeds(relief, circumstances, world.config.seed, person, world.clock.tick)) continue;
+            papers.relief_used = relief;
+            papers.proceedings = .relief_granted;
+            papers.status = switch (relief) {
+                .protection_claim, .protection_from_torture, .victim_cooperation => .protected,
+                .adjustment_through_family, .adjustment_through_work => .permanent_resident,
+                .long_presence_and_hardship, .abandoned_as_a_child => .permanent_resident,
+                else => papers.status,
+            };
+            papers.expires_minute = if (papers.status.permanent()) 0 else world.clock.now + 12 * 30 * calendar.minutes_per_day;
+            papers.working_without_permission = false;
+            world.pressures[idx].clear(.no_legal_status);
+            record(world, person, idx, .status_granted, @intFromEnum(papers.status), store_mod.nobody);
+            return;
+        }
+    }
+
+    const next = papers.proceedings.next(rng.chance(rng.stream(h, 1), fixed.fromBps(3000)));
+    papers.proceedings = next;
+    record(world, person, idx, .status_hearing, @intFromEnum(next), store_mod.nobody);
+
+    if (next == .detained) {
+        // Detention is a job lost and a household short of a wage, whatever
+        // the case eventually decides.
+        if (world.employment[idx].employed()) separate(world, person, idx, .position_eliminated);
+        world.pressures[idx].set(.sustained_stress);
+    }
+
+    if (next == .executed) {
+        // Leaving on their own terms is available to most people and avoids
+        // the longest bar, so most people who can take it do.
+        const take_voluntary = !circumstances.has_serious_conviction and
+            rng.chance(rng.stream(h, 2), fixed.fromBps(4500));
+        depart(world, person, idx, if (take_voluntary) .departed_voluntarily else .removed);
+    }
+}
+
+/// Leaving, either way. Not an ending: the life carries on somewhere else and
+/// the engine keeps running it.
+pub fn depart(world: *World, person: Id, idx: u32, how: immigration_mod.Status) void {
+    const papers = &world.papers[idx];
+    const circumstances = circumstancesOf(world, person, idx);
+    const years_unlawful: u16 = if (papers.working_without_permission)
+        @intCast(@min(@divTrunc(papers.months_present, 12), 40))
+    else
+        0;
+    papers.relief_used = if (how == .departed_voluntarily) .voluntary_departure else papers.relief_used;
+    papers.bar_years = immigration_mod.barYears(how, years_unlawful, papers.relief_used);
+    papers.status = how;
+    papers.proceedings = .executed;
+    papers.departed = true;
+    papers.working_without_permission = false;
+    papers.after = immigration_mod.afterLeaving(papers.*, circumstances, world.config.seed, person, world.clock.tick);
+
+    // The job, the house and the place in the room all end here.
+    if (world.employment[idx].employed()) separate(world, person, idx, .resigned);
+    world.setDistance(person, 200);
+    record(world, person, idx, .left_the_country, @intFromEnum(papers.after), store_mod.nobody);
+}
+
+/// A month lived somewhere else, either before arriving or after leaving.
+/// Growing up, ageing and family all happen; this country's payroll, schools
+/// and assistance do not.
+fn abroadMonth(world: *World, person: Id, idx: u32, years: u32) void {
+    const papers = &world.papers[idx];
+
+    // Somebody on their way here, who arrives at the age their arrival named.
+    if (!papers.arrived) {
+        if (years >= papers.arrives_at_age_years) arrive(world, person, idx, years);
+    } else if (papers.bar_years > 0) {
+        // A bar runs in years and nothing shortens it.
+        if (@mod(calendar.monthIndex(world.clock.now), 12) == 0) papers.bar_years -= 1;
+    } else if (papers.after == .returned_lawfully or papers.after == .returned_without_permission) {
+        arrive(world, person, idx, years);
+    } else {
+        // The bar has run out. Coming back is a decision, and for a family
+        // split in two it is most of a decision already made.
+        const h = rng.derive(world.config.seed, person, world.clock.tick, .region_draw);
+        if (papers.after == .family_still_divided and rng.chance(h, fixed.fromBps(250))) {
+            papers.after = .returned_lawfully;
+        }
+    }
+
+    // Health and mind run wherever somebody is.
+    healthMonth(world, person, idx, years);
+    const hard = papers.after == .struggling_there;
+    const load: mind_mod.Load = .{
+        .financial = fixed.fromBps(if (hard) 7500 else 3500),
+        .isolation = fixed.fromBps(if (papers.after == .family_still_divided) 8000 else 4000),
+        .physical = world.health[idx].chronic_load,
+    };
+    mind_mod.step(&world.mind[idx], load, world.people.traitVec(idx), .rest, world.config.seed, person, world.clock.tick);
+    world.people.stress[idx] = world.mind[idx].stress;
+    world.people.mood[idx] = world.mind[idx].mood;
+}
+
+/// Arriving. Whatever they were abroad comes with them and most of it is not
+/// accepted here, which is the first thing this country tells them.
+fn arrive(world: *World, person: Id, idx: u32, years: u32) void {
+    const papers = &world.papers[idx];
+    papers.departed = false;
+    papers.arrived = true;
+    papers.months_present = 0;
+    papers.after = .still_here;
+    world.setDistance(person, 0);
+
+    // An adult arrives with a working life behind them and a qualification
+    // this country has no table for. A surgeon drives nights, and the engine
+    // says why rather than shrugging.
+    if (years >= 22 and !papers.credential_unrecognised) {
+        const h = rng.derive(world.config.seed, person, world.clock.tick, .development);
+        const holdings = &world.education[idx].holdings;
+        if (rng.chance(h, fixed.fromBps(5500))) {
+            holdings.award(.bachelor);
+            papers.credential_unrecognised = true;
+        } else {
+            holdings.award(.high_school);
+        }
+    }
+    if (papers.status.worksWithoutPermission()) world.pressures[idx].set(.no_legal_status);
+    record(world, person, idx, .status_granted, @intFromEnum(papers.status), store_mod.nobody);
 }
 
 /// Whether somebody comes into contact with the law, and what follows. Built

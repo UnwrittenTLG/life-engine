@@ -93,6 +93,7 @@ pub fn liveOne(gpa: std.mem.Allocator, options: Options) !life.timeline.Summary 
             \\relationships       {d}
             \\memories held       {d}
             \\moments recorded    {d}
+            \\standing            {s}
             \\
         , .{
             life.names.givenName(card.given_name),
@@ -105,6 +106,7 @@ pub fn liveOne(gpa: std.mem.Allocator, options: Options) !life.timeline.Summary 
             card.relationships,
             card.memories,
             world.records.len,
+            life.immigration.Status.label(world.papers[idx].status),
         });
     }
     return summary;

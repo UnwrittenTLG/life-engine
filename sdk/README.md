@@ -20,6 +20,13 @@ the unit interval, so 65536 is one. Money in whole cents. Time in minutes since
 1900-01-01, advanced by the host. Every mutating call is
 simulation-thread-only. A snapshot is bytes and the host owns the file.
 
+## Words
+
+A binding does not write any. The core selects the topic and the register and
+composes the sentence; the binding passes a buffer and reads the bytes back. A
+host with its own authored lines keys them on the same line id and ignores the
+built-in text, which is a choice rather than a gap in the engine.
+
 ## What a binding may not do
 
 Decide anything. If a binding computes a rule, prices a wage, or chooses a

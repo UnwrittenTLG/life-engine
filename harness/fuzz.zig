@@ -171,6 +171,17 @@ pub const Report = struct {
     unsheltered_ever: u32 = 0,
     dependency_ever: u32 = 0,
     recovered_from_dependency: u32 = 0,
+    /// Lives that began outside the setting, and what became of their
+    /// standing in it. About one in seven, which is the country.
+    born_outside: u32 = 0,
+    arrived: u32 = 0,
+    lost_status_ever: u32 = 0,
+    in_proceedings_ever: u32 = 0,
+    naturalised: u32 = 0,
+    became_resident: u32 = 0,
+    left_the_country: u32 = 0,
+    stayed_without_status: u32 = 0,
+    after_leaving: [life.immigration.AfterLeaving.count]u32 = @splat(0),
 
     pub fn violationTotal(r: Report) u32 {
         var total: u32 = 0;
@@ -354,10 +365,19 @@ pub fn run(gpa: std.mem.Allocator, lifetimes: u32, base_seed: u64) !Report {
         });
         defer world.destroy();
 
+        // About one life in seven begins somewhere else, which is the share
+        // of this country that was born abroad. Those lives run the same
+        // engine; what differs is whether they are permitted to be in it.
+        const outside = run_index % 7 == 3;
+        const arrival: ?life.immigration.Arrival = if (outside)
+            life.immigration.drawArrival(seed, run_index, 1)
+        else
+            null;
         const person = try world.beginLife(.{
             .region = bucket.region,
             .household_income_cents = bucket.income_cents,
             .tenure = bucket.tenure,
+            .arrival = arrival,
         });
 
         var last_age: u32 = 0;
@@ -464,6 +484,38 @@ pub fn run(gpa: std.mem.Allocator, lifetimes: u32, base_seed: u64) !Report {
         if (own_children == 0) report.childless += 1;
         if (youngest_at < 20) report.teen_parents += 1;
 
+        // Standing, measured the same way everything else is: off the state at
+        // the end and the record of how it got there.
+        const papers = world.papers[idx];
+        if (outside) {
+            report.born_outside += 1;
+            if (papers.arrived) report.arrived += 1;
+            if (papers.status == .citizen_naturalised) report.naturalised += 1;
+            if (papers.status == .permanent_resident or papers.status == .conditional_resident) {
+                report.became_resident += 1;
+            }
+            if (papers.departed and papers.arrived) {
+                report.left_the_country += 1;
+                report.after_leaving[@intFromEnum(papers.after)] +|= 1;
+            } else if (papers.status.worksWithoutPermission()) {
+                report.stayed_without_status += 1;
+            }
+            for (world.records.slice()) |entry| {
+                if (entry.person != person) continue;
+                if (entry.kind == .status_lost) {
+                    report.lost_status_ever += 1;
+                    break;
+                }
+            }
+            for (world.records.slice()) |entry| {
+                if (entry.person != person) continue;
+                if (entry.kind == .status_hearing) {
+                    report.in_proceedings_ever += 1;
+                    break;
+                }
+            }
+        }
+
         const outcome = outcomeOf(world.education[idx].holdings.credential);
         report.bucket_outcomes[bucket_index][@intFromEnum(outcome)] +|= 1;
         report.income_total_cents +|= world.book.lifetime_income[idx];
@@ -539,6 +591,21 @@ pub fn print(report: Report) void {
     std.debug.print("    a dependency {d}, of those in recovery {d}\n", .{
         report.dependency_ever, report.recovered_from_dependency,
     });
+
+    if (report.born_outside > 0) {
+        std.debug.print("  lives that began somewhere else\n", .{});
+        std.debug.print("    born outside {d}, arrived {d}, naturalised {d}, resident {d}\n", .{
+            report.born_outside, report.arrived, report.naturalised, report.became_resident,
+        });
+        std.debug.print("    lost a status {d}, in proceedings {d}, stayed without one {d}, left {d}\n", .{
+            report.lost_status_ever, report.in_proceedings_ever, report.stayed_without_status, report.left_the_country,
+        });
+        for (report.after_leaving, 0..) |count, i| {
+            if (count == 0) continue;
+            const after: life.immigration.AfterLeaving = @enumFromInt(i);
+            std.debug.print("      {s:<40} {d}\n", .{ after.label(), count });
+        }
+    }
 
     std.debug.print("  outcomes by starting circumstance\n", .{});
     for (buckets, 0..) |bucket, i| {

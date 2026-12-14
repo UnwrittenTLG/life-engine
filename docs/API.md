@@ -68,6 +68,12 @@ gate rather than landing quietly.
 | `life_person_education` | `life_world` | `life_status` | What is held, what is being worked toward, and the transcript. |
 | `life_person_health` | `life_world` | `life_status` | Conditions active and treated, the chronic load, the mind. |
 | `life_person_hardship` | `life_world` | `life_status` | Where somebody stands, and every way out. Never an empty list. |
+| `life_person_family` | `life_world` | `life_status` | Who somebody is with, who they support, and what outlived the marriage. |
+| `life_person_placement` | `life_world` | `life_status` | Where a childhood is being spent when it is not at home. |
+| `life_person_standing` | `life_world` | `life_status` | How somebody is spoken of, circle by circle. They do not average. |
+| `life_person_papers` | `life_world` | `life_status` | Who is permitted to be here, on what terms and for how long. |
+| `life_person_relief` | `life_world` | `life_status` | Everything available to somebody facing removal, with what each costs. |
+| `life_person_depart` | `life_world` | `life_status` | Leaving, either way. Voluntary avoids the longest bar on returning. |
 
 ## The map and the record
 
@@ -81,6 +87,8 @@ gate rather than landing quietly.
 | `life_world_timeline_at` | `life_world` | `life_status` | One record of a life. |
 | `life_world_drain_events` | `life_world` | `uint32_t` | Drains the ring and reports what the bound dropped. |
 | `life_person_topics` | `life_world` | `uint32_t` | What two people have to talk about, with the line address for each. |
+| `life_line_text` | none | `uint32_t` | The words for a line address, written into the caller's buffer. |
+| `life_line_max_bytes` | none | `uint32_t` | The buffer size that is always enough, so a host sizes one once. |
 
 ## Persistence
 
@@ -99,4 +107,22 @@ All static, never freed, and the only strings the engine hands out:
 `life_tenure_label`, `life_record_label`, `life_occupation_title`,
 `life_credential_label`, `life_condition_label`, `life_hardship_label`,
 `life_exit_label`, `life_topic_label`, `life_life_state_label`,
-`life_account_label`.
+`life_account_label`, `life_marital_label`, `life_custody_label`,
+`life_grounds_label`, `life_placement_label`, `life_care_reason_label`,
+`life_care_support_label`, `life_circle_label`, `life_meeting_label`,
+`life_chore_label`, `life_parenthood_label`, `life_status_label`,
+`life_origin_label`, `life_sponsor_label`, `life_proceedings_label`,
+`life_relief_label`, `life_status_loss_label`, `life_after_leaving_label`.
+
+`life_line_text` is the one exception and is not a label: it writes into a
+buffer the caller owns, because a line is composed rather than looked up.
+
+## Beginning a life outside the setting
+
+`life_birth_desc` carries an arrival. Set `begins_outside`, and the person is
+born abroad with the status, origin and sponsor named, arriving at
+`arrival_age_years`. Until then the engine lives them somewhere else: they age,
+they fall ill, their family happens, and this country's payroll, schools and
+assistance are not theirs. Everything after arrival is read through
+`life_person_papers`, and `life_person_relief` is what a host shows somebody
+facing removal.

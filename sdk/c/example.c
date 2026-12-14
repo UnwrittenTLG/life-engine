@@ -86,6 +86,21 @@ int main(void) {
     printf("\n");
   }
 
+  /* Who is permitted to be here, and what is available if they are not. */
+  life_papers papers;
+  memset(&papers, 0, sizeof papers);
+  life_person_papers(world, person, &papers);
+  printf("  standing %s, %s\n", life_status_label(papers.status),
+         papers.may_work ? "may work" : "may not work");
+  if (papers.precarious) {
+    life_relief relief;
+    memset(&relief, 0, sizeof relief);
+    life_person_relief(world, person, &relief);
+    for (uint8_t i = 0; i < relief.count; i++)
+      printf("    relief: %-44s %4d bps\n", life_relief_label(relief.available[i]),
+             relief.odds_bps[i]);
+  }
+
   /* A save is bytes; the host owns the file. */
   size_t needed = 0;
   life_world_snapshot(world, NULL, 0, &needed);

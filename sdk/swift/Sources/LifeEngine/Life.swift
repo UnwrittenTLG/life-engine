@@ -62,11 +62,23 @@ public final class World {
         UnsafeMutablePointer<life_world>(handle!)
     }
 
-    public func beginLife(region: UInt16 = 1, householdIncomeCents: UInt32 = 280_000) throws -> Person {
+    public func beginLife(
+        region: UInt16 = 1,
+        householdIncomeCents: UInt32 = 280_000,
+        arrival: Arrival? = nil
+    ) throws -> Person {
         var desc = life_birth_desc()
         desc.region = region
         desc.household_income_cents = householdIncomeCents
         desc.synthesise_parents = 1
+        if let arrival {
+            desc.begins_outside = 1
+            desc.arrival_status = arrival.status
+            desc.arrival_origin = arrival.origin
+            desc.arrival_sponsor = arrival.sponsor
+            desc.arrival_age_years = arrival.ageYears
+            desc.arrival_fears_return = arrival.fearsReturn ? 1 : 0
+        }
         var person: life_person = 0
         if let error = LifeError.from(life_world_begin_life(raw, &desc, &person)) { throw error }
         return person
@@ -155,11 +167,51 @@ public final class World {
         return Array(bytes.prefix(written))
     }
 
+    /// Who is permitted to be here, on what terms and for how long. For most
+    /// of the country this says citizen by birth and is never read again.
+    public func papers(of person: Person) throws -> life_papers {
+        var papers = life_papers()
+        if let error = LifeError.from(life_person_papers(raw, person, &papers)) { throw error }
+        return papers
+    }
+
+    /// Everything available to somebody facing removal, with what arguing each
+    /// one costs. Never empty while anything applies.
+    public func relief(for person: Person) throws -> life_relief {
+        var relief = life_relief()
+        if let error = LifeError.from(life_person_relief(raw, person, &relief)) { throw error }
+        return relief
+    }
+
+    /// Leaving, either way. Voluntary avoids the longest bar on returning.
+    public func depart(_ person: Person, voluntary: Bool) throws {
+        if let error = LifeError.from(life_person_depart(raw, person, voluntary ? 1 : 0)) { throw error }
+    }
+
     /// A stable digest of the whole state, which two worlds that agree agree on.
     public func hash() throws -> UInt64 {
         var value: UInt64 = 0
         if let error = LifeError.from(life_world_hash(raw, &value)) { throw error }
         return value
+    }
+}
+
+/// A life that does not begin in the setting. The person is born abroad and
+/// arrives at the age named, which is when their standing here starts
+/// mattering.
+public struct Arrival {
+    public let status: UInt8
+    public let origin: UInt8
+    public let sponsor: UInt8
+    public let ageYears: UInt8
+    public let fearsReturn: Bool
+
+    public init(status: UInt8, origin: UInt8 = 0, sponsor: UInt8 = 0, ageYears: UInt8 = 0, fearsReturn: Bool = false) {
+        self.status = status
+        self.origin = origin
+        self.sponsor = sponsor
+        self.ageYears = ageYears
+        self.fearsReturn = fearsReturn
     }
 }
 
@@ -177,4 +229,11 @@ public enum Label {
     public static func kinship(_ value: UInt8) -> String { String(cString: life_kinship_label(value)) }
     public static func givenName(_ value: UInt16) -> String { String(cString: life_given_name(value)) }
     public static func familyName(_ value: UInt16) -> String { String(cString: life_family_name(value)) }
+    public static func status(_ value: UInt8) -> String { String(cString: life_status_label(value)) }
+    public static func origin(_ value: UInt8) -> String { String(cString: life_origin_label(value)) }
+    public static func sponsor(_ value: UInt8) -> String { String(cString: life_sponsor_label(value)) }
+    public static func proceedings(_ value: UInt8) -> String { String(cString: life_proceedings_label(value)) }
+    public static func relief(_ value: UInt8) -> String { String(cString: life_relief_label(value)) }
+    public static func statusLoss(_ value: UInt8) -> String { String(cString: life_status_loss_label(value)) }
+    public static func afterLeaving(_ value: UInt8) -> String { String(cString: life_after_leaving_label(value)) }
 }

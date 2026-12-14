@@ -25,6 +25,7 @@ pub const Channel = enum(u16) {
     relation_response = 41,
     memory_salience = 42,
     household_event = 50,
+    legal_process = 51,
     name_given = 60,
     name_family = 61,
     region_draw = 70,
