@@ -38,6 +38,10 @@ pub const justice = @import("civic/justice.zig");
 pub const government = @import("civic/government.zig");
 pub const military = @import("civic/military.zig");
 pub const hardship = @import("event/hardship.zig");
+pub const event = @import("event/event.zig");
+pub const topic = @import("dialogue/topic.zig");
+pub const dialogue = @import("dialogue/select.zig");
+pub const lifemap = @import("timeline/lifemap.zig");
 pub const abi = @import("abi/abi.zig");
 
 test {
@@ -79,6 +83,10 @@ test {
     _ = @import("civic/government.zig");
     _ = @import("civic/military.zig");
     _ = @import("event/hardship.zig");
+    _ = @import("event/event.zig");
+    _ = @import("dialogue/topic.zig");
+    _ = @import("dialogue/select.zig");
+    _ = @import("timeline/lifemap.zig");
     _ = @import("abi/abi.zig");
 }
 
@@ -103,5 +111,9 @@ comptime {
     _ = @import("civic/government.zig");
     _ = @import("civic/military.zig");
     _ = @import("event/hardship.zig");
+    _ = @import("event/event.zig");
+    _ = @import("dialogue/topic.zig");
+    _ = @import("dialogue/select.zig");
+    _ = @import("timeline/lifemap.zig");
     _ = @import("abi/abi.zig");
 }
