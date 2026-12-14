@@ -7,43 +7,91 @@ It exists because a life simulation's rules belong in a library that can run
 ten thousand lifetimes in a test, not inside a game loop where none of that is
 possible.
 
-## What it does today
+## What it does
 
-- Births, with inheritance of appearance, aptitude, trait and risk from two
-  parents, so children resemble their parents and siblings resemble each other.
-- A civil calendar from 1900, with weekdays, federal holidays, the school year
-  and pay periods, all in integers.
-- Nine needs that decay at trait-modified rates and are satisfied by actions,
-  with a performance penalty the rest of the simulation reads.
-- Eight traits and seven aptitudes, bounded, slow moving, inherited weakly.
-- Eleven life stages with smoothed transitions, and sixteen development
-  milestones that fire inside a window weighted by the aptitude each one reads.
-- Mortality as an assembled hazard rather than a timer: an age curve from the
-  published life tables, chronic load, inherited risk, stress, occupational
-  exposure and access to care, with the cause chosen from the terms that
-  contributed.
-- Directional relationship edges carrying closeness, trust, affection,
-  attraction, tension and obligation, decayed lazily on read, bounded in degree,
-  with family and an ex never decaying to nothing.
-- Episodic memory per person, bounded, retiring what mattered least rather than
-  refusing the newest, with routine events compressing into one entry.
-- Kinship over the family tree, to four generations, answering parent, sibling,
-  half sibling, grandparent, aunt, cousin and in law.
-- Households: who lives with whom, who pays, adult attention per child, housing
-  tenure including the hardship tenures, and the housing burden.
-- An append-only timeline, with decision records that carry the options that
-  were available, which is what a What If branches at.
-- A save format: little endian, tagged, length prefixed, stepping over tags it
-  does not know, plus a stable digest of the whole state.
-- A C ABI with a struct table a host can assert layout against at load.
+Every system named in the design is built, wired into the lived day, saved, and
+readable across the C ABI.
 
-## What it does not do yet
+**Time and people.** A civil calendar from 1900 with weekdays, federal
+holidays, the school year and pay periods. Eleven life stages, sixteen
+development milestones, eight traits and seven aptitudes, nine needs. Births
+with inherited appearance, aptitude, trait and risk, so children resemble their
+parents. Mortality as an assembled hazard from the published life tables,
+chronic load, inherited risk, exposure and access to care, with the cause chosen
+from the terms that contributed.
 
-Education, employment, money, health as a system, justice, government, the Life
-Map projection, dialogue topics, and the regional population model are designed
-and not built. The region table here is the minimum needed to bring a world up.
-Every hardship route out is Phase 3 work and the fuzzer does not yet assert
-those exits, because the systems they exit are not written.
+**Relationships and memory.** Directional edges carrying closeness, trust,
+affection, attraction, tension and obligation, decayed lazily on read and
+bounded in degree. Episodic memory per person, bounded, retiring what mattered
+least, with routine compressing into one entry. Kinship to four generations.
+Households with adult attention per child and the full range of housing tenure.
+
+**Money.** A double entry book in integer cents that balances to zero on every
+posting, checked every tick. Federal and state income tax with brackets, the
+social insurance rates and their wage base, withholding through the year and a
+filing that produces a refund or a bill. A credit score with the real inputs,
+loan pricing that reads it, and the delinquency ladder. Rent, mortgages,
+screening, and the eviction process stage by stage. Assistance programmes with
+their eligibility, their waits, their recertification, and the benefit cliff: the
+engine can tell a player a raise would leave them worse off before they take it.
+
+**Education.** Preschool to a doctorate, trade school, apprenticeships, the
+equivalency and every way back in. Admission as a function of the transcript and
+the institution's selectivity. Financial aid with grants, scholarships, work
+study, the employer tuition benefit and loans that follow a character for
+decades. Credit transfer and credit for prior learning, so dropping out at
+nineteen is not starting from nothing at thirty two. Dropping out, which is
+mostly about money and hours rather than coursework. No requirement anywhere
+names a maximum age, enforced by the content gate.
+
+**Work.** An occupation catalogue across every industry family, built on
+twenty-one reusable task kinds, with ladders, lateral moves, licences, wage
+structures, shifts and benefits. The hiring pipeline: search, referral,
+application, the automated screen, the silent rejection, the interview with a
+person who has a mood, the offer, the negotiation that can lose it, and
+onboarding. Shifts with a schedule posted ahead and changed on you, attendance
+counted in occurrences, reviews, the discipline ladder, and every way a job
+ends. Workplace culture as mechanics: the break room, the running joke, the
+unfair manager, the refused promotion, layoffs, transfers and unionisation.
+
+**Health.** Acute conditions, chronic load and the mind, every one with a
+treatment. Care as an economic transaction: a wait, a price, a deductible,
+coinsurance, an out of pocket maximum, charity care, and a bill that becomes
+medical debt. Care avoidance, because cost keeps people away. Mood, stress and
+dependency with their own dynamics, where relapse is part of recovery rather
+than a failure of it.
+
+**Civic life.** Offence through arrest, charge, plea, trial, sentence, parole
+and reentry, with representation changing the outcome more than almost anything
+else, and a documented route back from every stage. Elections from a school
+board to the presidency, with signatures, money, endorsements and a budget that
+changes the region a player's own children grow up in. Military service, the
+specialty that translates or does not, and the veteran transition.
+
+**Adversity.** Twenty-two hardship states, each with its entry conjunction and
+its exits. The type makes the policy mechanical: a row cannot be written without
+its exits, at least one exit always asks for neither money nor another person,
+and compounding runs on a clock a player can read.
+
+**The Life Map and What If.** A projection over the authored path graph,
+filtered by the character's actual state, with each route's cost, time, risk and
+honest obstacle. Branching at any recorded decision, played or run headless,
+with the original untouched and a comparison that shows difference without
+ranking it.
+
+**The rest.** Dialogue topics computed from the relationship, the shared
+episodes, the unresolved tension and the place, with line selection by register
+and dialect. Regional labour markets, shocks, and migration that can tell a
+player moving would be a bad idea for them specifically. A content validator
+that holds the engine's own content to the same bar as anything a designer
+writes.
+
+## What the engine deliberately leaves to a host
+
+Rendering, audio, input, navigation and the world's geometry. Generated prose:
+the engine selects a topic and a line address, and a host that wants words
+writes or generates them. File handling: a snapshot is a byte slice and the host
+owns the file.
 
 ## Build and gates
 
@@ -60,8 +108,16 @@ zig build live          one life, birth to death, printed
 zig build bench         the hot paths measured against population size
 ```
 
-A life runs birth to death headless in well under a second, which is what makes
-the fuzzer possible.
+A ninety year life runs headless in 17 ms in a release build, which is what
+makes ten thousand lifetimes a test rather than an overnight job.
+
+The fuzzer is the gate that matters. It runs lifetimes across every starting
+circumstance under four decision policies and asserts eighteen invariants,
+including that every book balances, that no credential is ever taken away, that
+every hardship entered is also left somewhere in the corpus, and that no
+starting circumstance reaches only one outcome. Its report is also the design
+document: it prints the outcome spread per starting circumstance, which is the
+only honest way to defend the claim that nothing is predetermined.
 
 ## Using it
 
@@ -93,7 +149,9 @@ never reads a clock.
 ```
 zig-out/bin/life run 1861 2      live one life in a small town
 zig-out/bin/life sheet 1861      one person's page at twenty
+zig-out/bin/life map 1861        the page at twenty five plus what is reachable
 zig-out/bin/life timeline 1861   a whole life's record
+zig-out/bin/life content         the content gate and its report
 zig-out/bin/life regions         the regions and their indices
 zig-out/bin/life abi             the ABI version and surface
 ```
@@ -111,8 +169,9 @@ checked by `zig build determinism` rather than assumed.
 ## Layout
 
 ```
-core/        the engine: time, randomness, people, social, household, timeline,
-             population, world, persistence, the ABI
+core/        the engine: time, randomness, people, social, household, money,
+             school, work, health, civic, event, dialogue, timeline,
+             population, content, world, persistence, the ABI
 harness/     what proves it: live, determinism, fuzz, bench
 tools/       the life command and the ABI gate
 include/     life.h, the frozen C ABI
