@@ -30,6 +30,12 @@ const branch_mod = @import("../timeline/branch.zig");
 const topic_mod = @import("../dialogue/topic.zig");
 const select_mod = @import("../dialogue/select.zig");
 const credential_mod = @import("../school/credential.zig");
+const marriage_mod = @import("../social/marriage.zig");
+const placement_mod = @import("../household/placement.zig");
+const reputation_mod = @import("../social/reputation.zig");
+const parenthood_mod = @import("../social/parenthood.zig");
+const chores_mod = @import("../household/chores.zig");
+const relation_mod = @import("../social/relation.zig");
 
 const World = world_mod.World;
 
@@ -98,6 +104,19 @@ pub const abi_functions = [_][]const u8{
     "life_topic_label",
     "life_life_state_label",
     "life_account_label",
+    "life_person_family",
+    "life_person_placement",
+    "life_person_standing",
+    "life_marital_label",
+    "life_custody_label",
+    "life_grounds_label",
+    "life_placement_label",
+    "life_care_reason_label",
+    "life_circle_label",
+    "life_meeting_label",
+    "life_chore_label",
+    "life_parenthood_label",
+    "life_care_support_label",
 };
 
 /// The structs that cross the boundary. Their layouts are asserted below and
@@ -122,6 +141,9 @@ pub const abi_surface_types = [_]type{
     HardshipView,
     RouteView,
     TopicView,
+    FamilyView,
+    PlacementView,
+    StandingView,
 };
 
 fn surfaceFieldCount() u32 {
@@ -439,6 +461,68 @@ pub const TopicView = extern struct {
     /// The line address the engine selected, which a host looks up in its own
     /// authored bundle. See life_topic_label for the subject itself.
     line_id: u32 = 0,
+};
+
+/// Who somebody is with, who they are responsible for, and what outlived the
+/// marriage. Every figure is whole cents.
+pub const FamilyView = extern struct {
+    spouse: u64 = 0,
+    child_support_cents: i64 = 0,
+    spousal_support_cents: i64 = 0,
+    arrears_cents: i64 = 0,
+    legal_cost_cents: i64 = 0,
+    began_minute: u64 = 0,
+    ended_minute: u64 = 0,
+    years_married: u16 = 0,
+    spousal_support_months_left: u16 = 0,
+    children_under_eighteen: u8 = 0,
+    children_total: u8 = 0,
+    status: u8 = 0,  // life_marital_label names it
+    grounds: u8 = 0,  // life_grounds_label names it
+    stage: u8 = 0,
+    custody: u8 = 0,  // life_custody_label names it
+    contested: u8 = 0,
+    enforced: u8 = 0,
+    /// Where they met, carried for the life of the relationship.
+    met_at: u8 = 0,
+};
+
+/// Where a childhood is being spent when it is not at home, and what leaving
+/// care looks like from here.
+pub const PlacementView = extern struct {
+    household: u32 = 0,
+    months_here: u16 = 0,
+    months_in_care: u16 = 0,
+    plan_months_done: u16 = 0,
+    plan_months_needed: u16 = 0,
+    kind: u8 = 0,  // life_placement_label names it
+    reason: u8 = 0,  // life_care_reason_label names it
+    placements: u8 = 0,
+    siblings_together: u8 = 0,
+    rights_terminated: u8 = 0,
+    extended_support: u8 = 0,
+    in_care: u8 = 0,
+    instability: i32 = 0,
+    /// The outlook on leaving, in basis points, which is a probability and not
+    /// a verdict.
+    homeless_within_a_year_bps: i32 = 0,
+    has_credential_bps: i32 = 0,
+    engaged_at_21_bps: i32 = 0,
+    has_a_lasting_adult: u8 = 0,
+    /// What they can reach for, as support indices.
+    supports: [8]u8 = @splat(0),
+    support_count: u8 = 0,
+};
+
+/// How somebody is spoken of, circle by circle. They do not average: a person
+/// can be respected at work and finished at church.
+pub const StandingView = extern struct {
+    value: [reputation_mod.Circle.count]i32 = @splat(fixed.half),
+    quiet_months: [reputation_mod.Circle.count]u16 = @splat(0),
+    /// Plus one, so zero means nowhere in particular.
+    best_circle: u8 = 0,
+    worst_circle: u8 = 0,
+    dating_pool: i32 = 0,
 };
 
 pub const DateParts = extern struct {
@@ -872,6 +956,151 @@ pub export fn life_kinship_label(kinship: u8) [*:0]const u8 {
 pub export fn life_tenure_label(tenure: u8) [*:0]const u8 {
     if (tenure > @intFromEnum(household_mod.Tenure.unsheltered)) return cstr("unknown");
     return cstr(household_mod.Tenure.label(@enumFromInt(tenure)));
+}
+
+pub export fn life_person_family(world: ?*const World, person: u64, out: ?*FamilyView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const record_of = w.marriage[idx];
+
+    var under: u8 = 0;
+    var total: u8 = 0;
+    var it = w.people.children(person);
+    while (it.next()) |child| {
+        total +|= 1;
+        if (w.people.resolve(child)) |child_idx| {
+            if (aging.ageYears(w.people.born_minute[child_idx], w.clock.now) < 18) under +|= 1;
+        }
+    }
+
+    const edge = if (record_of.spouse != store_mod.nobody)
+        w.edges.get(&w.people, person, record_of.spouse, w.today())
+    else
+        null;
+
+    slot.* = .{
+        .spouse = record_of.spouse,
+        .child_support_cents = record_of.child_support_cents,
+        .spousal_support_cents = record_of.spousal_support_cents,
+        .arrears_cents = record_of.arrears_cents,
+        .legal_cost_cents = record_of.legal_cost_cents,
+        .began_minute = record_of.began_minute,
+        .ended_minute = record_of.ended_minute,
+        .years_married = @intCast(@min(record_of.yearsMarried(w.clock.now), 1000)),
+        .spousal_support_months_left = record_of.spousal_support_months_left,
+        .children_under_eighteen = under,
+        .children_total = total,
+        .status = @intFromEnum(record_of.status),
+        .grounds = @intFromEnum(record_of.grounds),
+        .stage = @intFromEnum(record_of.stage),
+        .custody = @intFromEnum(record_of.custody),
+        .contested = @intFromBool(record_of.contested),
+        .enforced = @intFromBool(record_of.enforced),
+        .met_at = if (edge) |e| @intFromEnum(e.met_at) else 0,
+    };
+    return .ok;
+}
+
+pub export fn life_person_placement(world: ?*const World, person: u64, out: ?*PlacementView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const placement = w.placement[idx];
+    const lasting_adult = w.edges.closest(&w.people, person, w.today()) != null;
+    const outlook = placement_mod.agingOutOutlook(placement, lasting_adult, w.config.seed, person);
+
+    var view: PlacementView = .{
+        .household = placement.household,
+        .months_here = placement.months_here,
+        .months_in_care = placement.months_in_care,
+        .plan_months_done = placement.plan_months_done,
+        .plan_months_needed = placement.reason.planMonths(),
+        .kind = @intFromEnum(placement.kind),
+        .reason = @intFromEnum(placement.reason),
+        .placements = placement.placements,
+        .siblings_together = @intFromBool(placement.siblings_together),
+        .rights_terminated = @intFromBool(placement.rights_terminated),
+        .extended_support = @intFromBool(placement.extended_support),
+        .in_care = @intFromBool(placement.kind.inCare()),
+        .instability = placement.instability(),
+        .homeless_within_a_year_bps = @intCast(outlook.homeless_within_a_year_bps),
+        .has_credential_bps = @intCast(outlook.has_credential_bps),
+        .engaged_at_21_bps = @intCast(outlook.engaged_at_21_bps),
+        .has_a_lasting_adult = @intFromBool(outlook.has_a_lasting_adult),
+    };
+    var supports: [placement_mod.Support.count]placement_mod.Support = undefined;
+    const n = placement_mod.supportsFor(placement, &supports);
+    for (supports[0..@min(n, view.supports.len)], 0..) |support, i| view.supports[i] = @intFromEnum(support);
+    view.support_count = @intCast(@min(n, view.supports.len));
+    slot.* = view;
+    return .ok;
+}
+
+pub export fn life_person_standing(world: ?*const World, person: u64, out: ?*StandingView) Status {
+    const w = world orelse return .invalid;
+    const slot = out orelse return .invalid;
+    const idx = w.people.resolve(person) orelse return .not_found;
+    const standing = w.standing[idx];
+
+    slot.* = .{
+        .value = standing.value,
+        .quiet_months = standing.quiet_months,
+        .best_circle = if (standing.bestCircle()) |circle| @as(u8, @intFromEnum(circle)) + 1 else 0,
+        .worst_circle = if (standing.worstCircle()) |circle| @as(u8, @intFromEnum(circle)) + 1 else 0,
+        .dating_pool = reputation_mod.datingPool(standing),
+    };
+    return .ok;
+}
+
+pub export fn life_marital_label(status: u8) [*:0]const u8 {
+    if (status >= marriage_mod.Status.count) return cstr("unknown");
+    return cstr(marriage_mod.Status.label(@enumFromInt(status)));
+}
+
+pub export fn life_custody_label(custody: u8) [*:0]const u8 {
+    if (custody >= marriage_mod.Custody.count) return cstr("unknown");
+    return cstr(marriage_mod.Custody.label(@enumFromInt(custody)));
+}
+
+pub export fn life_grounds_label(grounds: u8) [*:0]const u8 {
+    if (grounds >= marriage_mod.Grounds.count) return cstr("unknown");
+    return cstr(marriage_mod.Grounds.label(@enumFromInt(grounds)));
+}
+
+pub export fn life_placement_label(kind: u8) [*:0]const u8 {
+    if (kind >= placement_mod.Kind.count) return cstr("unknown");
+    return cstr(placement_mod.Kind.label(@enumFromInt(kind)));
+}
+
+pub export fn life_care_reason_label(reason: u8) [*:0]const u8 {
+    if (reason >= placement_mod.Reason.count) return cstr("unknown");
+    return cstr(placement_mod.Reason.label(@enumFromInt(reason)));
+}
+
+pub export fn life_care_support_label(support: u8) [*:0]const u8 {
+    if (support >= placement_mod.Support.count) return cstr("unknown");
+    return cstr(placement_mod.Support.label(@enumFromInt(support)));
+}
+
+pub export fn life_circle_label(circle: u8) [*:0]const u8 {
+    if (circle >= reputation_mod.Circle.count) return cstr("unknown");
+    return cstr(reputation_mod.Circle.label(@enumFromInt(circle)));
+}
+
+pub export fn life_meeting_label(meeting: u8) [*:0]const u8 {
+    if (meeting >= relation_mod.Meeting.count) return cstr("unknown");
+    return cstr(relation_mod.Meeting.label(@enumFromInt(meeting)));
+}
+
+pub export fn life_chore_label(chore: u8) [*:0]const u8 {
+    if (chore >= chores_mod.Chore.count) return cstr("unknown");
+    return cstr(chores_mod.Chore.label(@enumFromInt(chore)));
+}
+
+pub export fn life_parenthood_label(path: u8) [*:0]const u8 {
+    if (path >= parenthood_mod.Path.count) return cstr("unknown");
+    return cstr(parenthood_mod.Path.label(@enumFromInt(path)));
 }
 
 pub export fn life_person_money(world: ?*const World, person: u64, out: ?*MoneyView) Status {

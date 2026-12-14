@@ -34,6 +34,10 @@ const justice_mod = @import("../civic/justice.zig");
 const military_mod = @import("../civic/military.zig");
 const hardship_mod = @import("../event/hardship.zig");
 const labour_mod = @import("../population/labour.zig");
+const marriage_mod = @import("../social/marriage.zig");
+const reputation_mod = @import("../social/reputation.zig");
+const placement_mod = @import("../household/placement.zig");
+const chores_mod = @import("../household/chores.zig");
 
 const Fx = fixed.Fx;
 const Store = store_mod.Store;
@@ -323,6 +327,14 @@ pub const World = struct {
     progress: []hardship_mod.Progress,
     attendance: []shift_mod.Attendance,
     service: []military_mod.Enlistment,
+    /// Marriage and what outlives it, standing in every circle, and where a
+    /// childhood is being spent when it is not at home.
+    marriage: []marriage_mod.Marriage,
+    standing: []reputation_mod.Standing,
+    placement: []placement_mod.Placement,
+    /// One rota per household, because chores are a household's argument
+    /// rather than a person's.
+    rotas: []chores_mod.Rota,
     /// One market and one workplace climate per region, which is the
     /// resolution the bulk cadence runs at.
     markets: [region_mod.defaults.len]labour_mod.Market = undefined,
@@ -367,6 +379,10 @@ pub const World = struct {
             .progress = undefined,
             .attendance = undefined,
             .service = undefined,
+            .marriage = undefined,
+            .standing = undefined,
+            .placement = undefined,
+            .rotas = undefined,
         };
 
         self.people = try Store.init(gpa, config.people);
@@ -410,7 +426,19 @@ pub const World = struct {
         self.attendance = try gpa.alloc(shift_mod.Attendance, config.people);
         errdefer gpa.free(self.attendance);
         self.service = try gpa.alloc(military_mod.Enlistment, config.people);
+        errdefer gpa.free(self.service);
+        self.marriage = try gpa.alloc(marriage_mod.Marriage, config.people);
+        errdefer gpa.free(self.marriage);
+        self.standing = try gpa.alloc(reputation_mod.Standing, config.people);
+        errdefer gpa.free(self.standing);
+        self.placement = try gpa.alloc(placement_mod.Placement, config.people);
+        errdefer gpa.free(self.placement);
+        self.rotas = try gpa.alloc(chores_mod.Rota, config.households);
 
+        @memset(self.marriage, .{});
+        @memset(self.standing, .{});
+        @memset(self.placement, .{});
+        @memset(self.rotas, .{});
         @memset(self.employment, .{});
         @memset(self.education, .{});
         @memset(self.finance, .{});
@@ -432,6 +460,10 @@ pub const World = struct {
 
     pub fn destroy(self: *World) void {
         const gpa = self.gpa;
+        gpa.free(self.rotas);
+        gpa.free(self.placement);
+        gpa.free(self.standing);
+        gpa.free(self.marriage);
         gpa.free(self.service);
         gpa.free(self.attendance);
         gpa.free(self.progress);

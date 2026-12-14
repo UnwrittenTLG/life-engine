@@ -246,6 +246,7 @@ pub fn write(world: *const World, gpa: std.mem.Allocator) Error![]u8 {
                 try w.u64v(edge.from);
                 try w.u64v(edge.to);
                 try w.u8v(@intFromEnum(edge.kind));
+                try w.u8v(@intFromEnum(edge.met_at));
                 try w.fxv(edge.closeness);
                 try w.fxv(edge.trust);
                 try w.fxv(edge.affection);
@@ -580,6 +581,7 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) Error!*World {
                     const from = try s.u64v();
                     const to = try s.u64v();
                     const kind: relation.Kind = @enumFromInt(try s.u8v());
+                    const meeting: relation.Meeting = @enumFromInt(try s.u8v());
                     var change: relation.Touch = .{};
                     change.closeness = try s.fxv();
                     change.trust = try s.fxv();
@@ -591,7 +593,7 @@ pub fn read(gpa: std.mem.Allocator, bytes: []const u8) Error!*World {
                     // Written straight in rather than through touch(), because
                     // restoring is not an interaction and must not re-run the
                     // rules that an interaction goes through.
-                    w.edges.restore(&w.people, from, to, kind, change, last_day) catch return Error.CapacityExceeded;
+                    w.edges.restore(&w.people, from, to, kind, change, meeting, last_day) catch return Error.CapacityExceeded;
                 }
             },
             .memories => {

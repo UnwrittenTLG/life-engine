@@ -13,8 +13,13 @@ pub const mortality = @import("person/mortality.zig");
 pub const names = @import("person/names.zig");
 pub const family = @import("social/family.zig");
 pub const relation = @import("social/relation.zig");
+pub const marriage = @import("social/marriage.zig");
+pub const parenthood = @import("social/parenthood.zig");
 pub const memory = @import("social/memory.zig");
+pub const reputation = @import("social/reputation.zig");
 pub const household = @import("household/household.zig");
+pub const chores = @import("household/chores.zig");
+pub const placement = @import("household/placement.zig");
 pub const timeline = @import("timeline/timeline.zig");
 pub const region = @import("population/region.zig");
 pub const world = @import("world/world.zig");
@@ -46,6 +51,7 @@ pub const branch = @import("timeline/branch.zig");
 pub const labour = @import("population/labour.zig");
 pub const migration = @import("population/migration.zig");
 pub const content = @import("content/schema.zig");
+pub const loader = @import("content/load.zig");
 pub const living = @import("world/living.zig");
 pub const abi = @import("abi/abi.zig");
 
@@ -63,8 +69,13 @@ test {
     _ = @import("person/names.zig");
     _ = @import("social/family.zig");
     _ = @import("social/relation.zig");
+    _ = @import("social/marriage.zig");
+    _ = @import("social/parenthood.zig");
     _ = @import("social/memory.zig");
+    _ = @import("social/reputation.zig");
     _ = @import("household/household.zig");
+    _ = @import("household/chores.zig");
+    _ = @import("household/placement.zig");
     _ = @import("timeline/timeline.zig");
     _ = @import("population/region.zig");
     _ = @import("world/world.zig");
@@ -96,6 +107,7 @@ test {
     _ = @import("population/labour.zig");
     _ = @import("population/migration.zig");
     _ = @import("content/schema.zig");
+    _ = @import("content/load.zig");
     _ = @import("world/living.zig");
     _ = @import("abi/abi.zig");
 }
@@ -129,6 +141,7 @@ comptime {
     _ = @import("population/labour.zig");
     _ = @import("population/migration.zig");
     _ = @import("content/schema.zig");
+    _ = @import("content/load.zig");
     _ = @import("world/living.zig");
     _ = @import("abi/abi.zig");
 }

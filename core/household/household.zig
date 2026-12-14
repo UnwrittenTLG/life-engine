@@ -20,6 +20,7 @@ pub const Tenure = enum(u8) {
     owned_outright,
     shared,
     unstable,
+    vehicle,
     shelter,
     unsheltered,
 
@@ -32,6 +33,7 @@ pub const Tenure = enum(u8) {
             .owned_outright => "owned outright",
             .shared => "shared with roommates",
             .unstable => "unstable housing",
+            .vehicle => "living in a vehicle",
             .shelter => "a shelter",
             .unsheltered => "unsheltered",
         };
@@ -40,7 +42,7 @@ pub const Tenure = enum(u8) {
     /// Whether this tenure is a hardship state the recovery policy has to be
     /// able to leave. Every one of these has a tested route out.
     pub fn isHardship(t: Tenure) bool {
-        return t == .unstable or t == .shelter or t == .unsheltered;
+        return t == .unstable or t == .vehicle or t == .shelter or t == .unsheltered;
     }
 
     /// How settled this is, which is what a child's development reads.
@@ -53,6 +55,9 @@ pub const Tenure = enum(u8) {
             .with_family => fixed.fromBps(6000),
             .shared => fixed.fromBps(5000),
             .unstable => fixed.fromBps(2000),
+            // A car is a roof and a lock and nothing else: no address, no
+            // shower, and a knock on the window at four in the morning.
+            .vehicle => fixed.fromBps(1500),
             .shelter => fixed.fromBps(1200),
             .unsheltered => 0,
         };
@@ -346,6 +351,9 @@ test "the housing burden reads the way a budget does" {
 }
 
 test "hardship tenures are named and ordered by how settled they are" {
+    try testing.expect(Tenure.vehicle.isHardship());
+    try testing.expect(Tenure.vehicle.stability() < Tenure.unstable.stability());
+    try testing.expect(Tenure.vehicle.stability() > Tenure.shelter.stability());
     try testing.expect(Tenure.unsheltered.isHardship());
     try testing.expect(Tenure.shelter.isHardship());
     try testing.expect(!Tenure.renting.isHardship());

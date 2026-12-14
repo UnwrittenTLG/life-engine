@@ -30,9 +30,18 @@ const health_mod = @import("../health/health.zig");
 const care_mod = @import("../health/care.zig");
 const mind_mod = @import("../health/mind.zig");
 const hardship_mod = @import("../event/hardship.zig");
+const justice_mod = @import("../civic/justice.zig");
 const event_mod = @import("../event/event.zig");
 const labour_mod = @import("../population/labour.zig");
 const household_mod = @import("../household/household.zig");
+const chores_mod = @import("../household/chores.zig");
+const placement_mod = @import("../household/placement.zig");
+const marriage_mod = @import("../social/marriage.zig");
+const parenthood = @import("../social/parenthood.zig");
+const reputation_mod = @import("../social/reputation.zig");
+const relation = @import("../social/relation.zig");
+const genetics = @import("../person/genetics.zig");
+const names = @import("../person/names.zig");
 const timeline_mod = @import("../timeline/timeline.zig");
 const world_mod = @import("world.zig");
 
@@ -731,7 +740,56 @@ pub fn month(world: *World, person: Id, idx: u32) void {
         .caregiving = if (household) |h| fixed.mul(fixed.fromInt(h.childrenCount()), fixed.fromBps(1200)) else 0,
         .grief = 0,
     };
-    mind_mod.step(&world.mind[idx], load, world.people.traitVec(idx), null, world.config.seed, person, world.clock.tick);
+    // What somebody reaches for. The fastest relief is the one that costs the
+    // most, and under enough load with enough of it around, people reach for
+    // it. Without this nobody in the simulation ever develops a dependency,
+    // which the fuzzer's own report showed as a flat zero.
+    const resilience = traits_mod.get(world.people.traitVec(idx), .resilience);
+    const impulsivity = traits_mod.get(world.people.traitVec(idx), .impulsivity);
+    const pressure = load.total();
+    const reach_h = rng.derive(world.config.seed, person, world.clock.tick, .mood);
+    const relief: ?mind_mod.Relief = blk: {
+        if (years < 16) break :blk null;
+        if (world.mind[idx].in_treatment) break :blk .support_group;
+        // Already dependent: the pull is the dependency itself.
+        if (world.mind[idx].dependency > fixed.fromBps(3000)) {
+            if (rng.chance(reach_h, fixed.mul(world.mind[idx].dependency, fixed.fromBps(7000)))) break :blk .substance;
+        }
+        const reach = fixed.unit(
+            fixed.mul(pressure, fixed.fromBps(5000)) +
+                fixed.mul(impulsivity, fixed.fromBps(3000)) -
+                fixed.mul(resilience, fixed.fromBps(3000)),
+        );
+        if (rng.chance(reach_h, fixed.mul(reach, fixed.fromBps(2500)))) break :blk .substance;
+        // Otherwise the things that work slowly, when there is anybody or
+        // anything to do them with.
+        if (rng.chance(rng.stream(reach_h, 1), fixed.fromBps(3500))) {
+            break :blk if (world.edges.degreeOf(&world.people, person) > 1) .time_with_people else .routine;
+        }
+        break :blk null;
+    };
+
+    // Treatment, once a dependency is established and somebody can reach it.
+    if (world.mind[idx].dependencyEstablished() and !world.mind[idx].in_treatment) {
+        if (!world.health[idx].has(.dependency)) {
+            world.health[idx].add(.dependency);
+            record(world, person, idx, .diagnosed, @intFromEnum(health_mod.Condition.dependency), store_mod.nobody);
+            world.pressures[idx].set(.health_event);
+            reputation_mod.witnessed(&world.standing[idx], .family, .a_dependency_seen, 4);
+        }
+        const reachable = region_mod.byId(world.people.region[idx]).care_index > fixed.fromBps(2500);
+        if (reachable and rng.chance(rng.stream(reach_h, 2), fixed.fromBps(600))) {
+            world.mind[idx].in_treatment = true;
+            record(world, person, idx, .recovered, @intFromEnum(health_mod.Condition.dependency), store_mod.nobody);
+        }
+    }
+    if (world.mind[idx].in_treatment and world.mind[idx].dependency < fixed.fromBps(1200)) {
+        world.mind[idx].in_treatment = false;
+        world.health[idx].resolve(.dependency);
+        reputation_mod.witnessed(&world.standing[idx], .family, .recovery_seen, 4);
+    }
+
+    mind_mod.step(&world.mind[idx], load, world.people.traitVec(idx), relief, world.config.seed, person, world.clock.tick);
     world.people.stress[idx] = world.mind[idx].stress;
     world.people.mood[idx] = world.mind[idx].mood;
     if (world.mind[idx].stress > fixed.fromBps(6500)) {
@@ -742,6 +800,17 @@ pub fn month(world: *World, person: Id, idx: u32) void {
 
     // Health: onset, care, recovery.
     healthMonth(world, person, idx, years);
+
+    // Who they are with, who is coming, whose childhood is where, and whether
+    // a working life has ended.
+    retirementMonth(world, person, idx);
+    justiceMonth(world, person, idx);
+    marriageMonth(world, person, idx);
+    parenthoodMonth(world, person, idx);
+    placementMonth(world, person, idx);
+
+    // What people have heard, and what a month of quiet does to it.
+    reputation_mod.month(&world.standing[idx]);
 
     // Where the hardships stand.
     hardshipMonth(world, person, idx);
@@ -823,11 +892,22 @@ fn hardshipMonth(world: *World, person: Id, idx: u32) void {
     const pressures = world.pressures[idx];
 
     if (progress.hardship == .none) {
+        if (progress.cooldown_months > 0) progress.cooldown_months -= 1;
+        progress.months_since_last +|= 1;
+
         var exposed: [hardship_mod.Hardship.count]hardship_mod.Hardship = undefined;
         const n = hardship_mod.exposedTo(pressures, &exposed);
-        if (n > 0) {
-            progress.* = .{ .hardship = exposed[0], .months_in = 0 };
-            record(world, person, idx, .hardship_entered, @intFromEnum(exposed[0]), store_mod.nobody);
+        for (exposed[0..n]) |candidate| {
+            if (!progress.mayEnter(candidate)) continue;
+            progress.* = .{
+                .hardship = candidate,
+                .months_in = 0,
+                .exits_taken = progress.exits_taken,
+                .last_left = progress.last_left,
+                .months_since_last = progress.months_since_last,
+            };
+            record(world, person, idx, .hardship_entered, @intFromEnum(candidate), store_mod.nobody);
+            break;
         }
         return;
     }
@@ -864,7 +944,22 @@ fn hardshipMonth(world: *World, person: Id, idx: u32) void {
     if (hardship_mod.exitLands(progress.*, world.book.liquid(idx), has_a_person, institution_reachable, world.config.seed, person, world.clock.tick)) {
         record(world, person, idx, .hardship_left, @intFromEnum(progress.hardship), store_mod.nobody);
         const taken = progress.exits_taken + 1;
-        progress.* = .{ .exits_taken = taken };
+
+        // Leaving a hardship clears what put somebody in it. Without this the
+        // same pressures put them straight back the following month, which
+        // reads as a life entering and leaving a crisis every eight weeks.
+        if (hardship_mod.definitionOf(progress.hardship)) |definition| {
+            for (definition.pressures[0..definition.pressure_count]) |pressure| {
+                world.pressures[idx].clear(pressure);
+            }
+        }
+
+        progress.* = .{
+            .exits_taken = taken,
+            .cooldown_months = hardship_mod.cooldown_months,
+            .last_left = progress.hardship,
+            .months_since_last = 0,
+        };
         world.publish(.{ .kind = .recovered_cadence, .person = person, .minute = world.clock.now, .detail = taken });
         return;
     }
@@ -876,6 +971,890 @@ fn hardshipMonth(world: *World, person: Id, idx: u32) void {
             record(world, person, idx, .hardship_entered, @intFromEnum(definition.compounds_into), store_mod.nobody);
             progress.* = .{ .hardship = definition.compounds_into, .exits_taken = progress.exits_taken };
         }
+    }
+}
+
+/// Whether somebody comes into contact with the law, and what follows. Built
+/// so that crime is a poor trade rather than a route to money: the expected
+/// value is negative in the justice module and the consequences here are what
+/// make it so.
+pub fn justiceMonth(world: *World, person: Id, idx: u32) void {
+    const years = aging.ageYears(world.people.born_minute[idx], world.clock.now);
+    if (years < 12) return;
+
+    const case = &world.record[idx].case;
+
+    // A case already running moves through its stages.
+    if (case.stage != .none and case.stage != .completed and case.stage != .expunged) {
+        advanceCase(world, person, idx);
+        return;
+    }
+
+    // Whether anything happens at all. Pressure, impulsivity and a dependency,
+    // never one of them alone, and far less of it with age.
+    const recklessness = traits_mod.recklessness(world.people.traitVec(idx));
+    const deprivation = fixed.unit(fixed.one - resourcesOf(world, idx));
+    const age_factor: Fx = switch (years) {
+        12...17 => fixed.fromBps(7000),
+        18...24 => fixed.one,
+        25...34 => fixed.fromBps(6000),
+        35...49 => fixed.fromBps(3000),
+        else => fixed.fromBps(1200),
+    };
+    const pull = fixed.unit(
+        fixed.mul(recklessness, fixed.fromBps(3500)) +
+            fixed.mul(world.mind[idx].dependency, fixed.fromBps(3500)) +
+            fixed.mul(deprivation, fixed.fromBps(2000)) +
+            fixed.mul(world.mind[idx].stress, fixed.fromBps(1500)),
+    );
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .household_event);
+    if (!rng.chance(h, fixed.mul(fixed.mul(pull, age_factor), fixed.fromBps(900)))) return;
+
+    // What, chosen from what this person is actually under.
+    const pick = rng.below(rng.stream(h, 1), 100);
+    const offence: justice_mod.Offence = if (world.mind[idx].dependency > fixed.fromBps(5000))
+        (if (pick < 60) .possession else if (pick < 80) .petty_theft else .driving_impaired)
+    else if (deprivation > fixed.fromBps(7000))
+        (if (pick < 45) .shoplifting else if (pick < 70) .petty_theft else if (pick < 85) .trespass else .theft)
+    else if (pick < 40)
+        .traffic
+    else if (pick < 60)
+        .disorderly
+    else if (pick < 75)
+        .driving_impaired
+    else if (pick < 90)
+        .petty_theft
+    else
+        .assault;
+
+    // And whether they are caught, which is the whole of why it does not pay.
+    if (!rng.chance(rng.stream(h, 2), offence.clearanceRate())) {
+        // Not caught. Whatever it was worth is what it was worth.
+        const take = offence.takeCents();
+        if (take > 0) world.book.earn(idx, .cash, .gifts, take);
+        return;
+    }
+
+    case.* = .{
+        .offence = offence,
+        .stage = .arrested,
+        .representation = if (world.book.liquid(idx) > 750_000) .retained_counsel else .public_defender,
+        .bail_cents = justice_mod.bailFor(offence, world.record[idx].convictions),
+        .prior_convictions = world.record[idx].convictions,
+    };
+    record(world, person, idx, .legal_event, @intFromEnum(offence), store_mod.nobody);
+    reputation_mod.witnessed(&world.standing[idx], .neighbourhood, .an_arrest, 3);
+}
+
+fn advanceCase(world: *World, person: Id, idx: u32) void {
+    const case = &world.record[idx].case;
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .household_event);
+
+    switch (case.stage) {
+        .arrested => {
+            // Bail, which decides whether somebody waits at home or in a cell
+            // and has nothing to do with guilt. Money out, booked as what it
+            // is: a cost of the process rather than a debt.
+            const posted = world.book.spend(idx, .checking, .debt_service, case.bail_cents);
+            case.bail_posted = posted >= case.bail_cents and case.bail_cents > 0;
+            case.stage = .charged;
+        },
+        .charged => case.stage = .awaiting_trial,
+        .awaiting_trial => {
+            if (!case.bail_posted and case.bail_cents > 0) {
+                case.days_held +|= 30;
+                // Held while waiting costs the job, whatever the verdict.
+                if (world.employment[idx].employed() and case.days_held > 30) {
+                    separate(world, person, idx, .dismissed_for_attendance);
+                }
+            }
+            case.stage = .plea_offered;
+        },
+        .plea_offered => {
+            const evidence = fixed.unit(fixed.fromBps(4000) + @divTrunc(rng.unitOf(h), 2));
+            const plea = justice_mod.pleaOffer(case.*, evidence, world.config.seed, person, world.clock.tick);
+            // Most cases end here, and somebody being held takes whatever is
+            // offered, which is the part the engine models rather than hides.
+            const pressed = !case.bail_posted and case.bail_cents > 0;
+            if (plea.offered and (pressed or rng.chance(rng.stream(h, 1), fixed.fromBps(8500)))) {
+                case.sentence_months = plea.months;
+                case.fine_cents = plea.fine_cents;
+                case.stage = .sentenced;
+            } else {
+                case.stage = if (justice_mod.tryCase(case.*, evidence, world.config.seed, person, world.clock.tick) == .convicted)
+                    .convicted
+                else
+                    .acquitted;
+            }
+        },
+        .convicted => {
+            case.sentence_months = case.offence.grade().typicalMonths();
+            case.fine_cents = case.offence.grade().fineCents();
+            case.stage = .sentenced;
+        },
+        .acquitted, .dismissed => {
+            case.stage = .completed;
+        },
+        .sentenced => {
+            world.record[idx].convictions +|= 1;
+            if (@intFromEnum(case.offence.grade()) > @intFromEnum(world.record[idx].worst_grade)) {
+                world.record[idx].worst_grade = case.offence.grade();
+            }
+            // A fine paid is money out; a fine that cannot be paid is a debt
+            // that grows, which is how a traffic offence becomes a licence
+            // suspension and then a reason somebody cannot get to work.
+            const paid_fine = world.book.spend(idx, .checking, .debt_service, case.fine_cents);
+            if (paid_fine < case.fine_cents) {
+                world.book.accrue(idx, .fines, case.fine_cents - paid_fine);
+                world.pressures[idx].set(.debt_service_burden);
+            }
+            reputation_mod.witnessed(&world.standing[idx], .neighbourhood, .a_conviction, 5);
+            record(world, person, idx, .legal_event, @intFromEnum(case.offence), store_mod.nobody);
+
+            if (case.sentence_months > 0) {
+                case.stage = .incarcerated;
+                world.pressures[idx].set(.legal_event);
+                world.pressures[idx].set(.record_in_the_way);
+                if (world.employment[idx].employed()) separate(world, person, idx, .dismissed_for_cause);
+                record(world, person, idx, .hardship_entered, @intFromEnum(hardship_mod.Hardship.incarceration), store_mod.nobody);
+            } else {
+                case.stage = .on_probation;
+            }
+        },
+        .incarcerated => {
+            case.months_served +|= 1;
+            // Inside: classes, a trade, treatment. What somebody does there is
+            // what a parole hearing reads and what they leave with.
+            const programmes: u8 = @intCast(@min(case.months_served / 12, 4));
+            if (case.months_served >= case.sentence_months) {
+                case.stage = .completed;
+                releaseFrom(world, person, idx, programmes);
+            } else if (justice_mod.paroleGranted(case.*, programmes, fixed.fromBps(7000), world.config.seed, person, world.clock.tick)) {
+                case.stage = .on_parole;
+                releaseFrom(world, person, idx, programmes);
+            }
+        },
+        .on_parole, .on_probation => {
+            case.months_served +|= 1;
+            if (case.months_served >= case.sentence_months + 12) {
+                case.stage = .completed;
+                world.pressures[idx].clear(.legal_event);
+                record(world, person, idx, .hardship_left, @intFromEnum(hardship_mod.Hardship.incarceration), store_mod.nobody);
+            }
+        },
+        .completed => {
+            // A record can be sealed, which is the route back almost nobody
+            // knows they have.
+            if (justice_mod.expungementEligible(
+                world.record[idx].worst_grade,
+                world.record[idx].years_since_completion,
+                0,
+            ) and !world.record[idx].sealed) {
+                if (rng.chance(h, fixed.fromBps(220))) {
+                    world.record[idx].sealed = true;
+                    case.stage = .expunged;
+                    world.pressures[idx].clear(.record_in_the_way);
+                    record(world, person, idx, .legal_event, 0, store_mod.nobody);
+                }
+            }
+        },
+        else => {},
+    }
+}
+
+fn releaseFrom(world: *World, person: Id, idx: u32, programmes: u8) void {
+    // What they leave with. A trade learned inside is a real thing and is one
+    // of the routes the reentry list names.
+    if (programmes >= 2 and !world.education[idx].holdings.hasCredential(.certificate)) {
+        world.education[idx].holdings.award(.certificate);
+        record(world, person, idx, .graduated, @intFromEnum(credential_mod.Credential.certificate), store_mod.nobody);
+    }
+    if (programmes >= 1 and !world.education[idx].holdings.credential.satisfies(.high_school)) {
+        world.education[idx].holdings.award(.ged);
+        record(world, person, idx, .graduated, @intFromEnum(credential_mod.Credential.ged), store_mod.nobody);
+    }
+    // And what waits outside: no address, no job, and a record.
+    world.employment[idx].searching = true;
+    world.pressures[idx].set(.record_in_the_way);
+    world.pressures[idx].set(.no_savings_buffer);
+    record(world, person, idx, .housing_change, 0, store_mod.nobody);
+}
+
+/// Retirement. Somebody stops, claims what they are owed, and lives on it.
+/// Without this a ninety year old is still being hired and laid off, which is
+/// what the record showed the first time a whole life was read.
+pub fn retirementMonth(world: *World, person: Id, idx: u32) void {
+    const years = aging.ageYears(world.people.born_minute[idx], world.clock.now);
+    if (years < 62) return;
+    if (world.employment[idx].separation == .retired) return;
+
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .development);
+    // Whether they can afford to. Claiming early is permanently smaller, which
+    // the benefit module already prices, and somebody with nothing works on.
+    const savings = world.book.liquid(idx);
+    const health_forces_it = world.health[idx].capacityPenalty() > fixed.fromBps(5500);
+    const comfortable = savings > 2_000_000;
+    const full_age = years >= 67;
+
+    const pull = fixed.unit(
+        (if (full_age) fixed.fromBps(6000) else fixed.fromBps(1500)) +
+            (if (comfortable) fixed.fromBps(2500) else 0) +
+            (if (health_forces_it) fixed.fromBps(4000) else 0) +
+            (if (years >= 75) fixed.fromBps(4000) else 0),
+    );
+    if (!rng.chance(h, fixed.mul(pull, fixed.fromBps(900)))) return;
+
+    if (world.employment[idx].employed()) separate(world, person, idx, .retired);
+    world.employment[idx].separation = .retired;
+    world.employment[idx].searching = false;
+    record(world, person, idx, .left_job, @intFromEnum(shift_mod.Separation.retired), store_mod.nobody);
+    reputation_mod.witnessed(&world.standing[idx], .workplace, .years_of_quiet, 5);
+}
+
+/// Marriage: forming it, ending it, and paying for it afterwards. Called every
+/// month for every adult.
+pub fn marriageMonth(world: *World, person: Id, idx: u32) void {
+    const record_of = &world.marriage[idx];
+    const years = aging.ageYears(world.people.born_minute[idx], world.clock.now);
+    if (years < 18) return;
+
+    // Who they are with, from the relationship graph rather than from nowhere.
+    const partner = world.people.spouse[idx];
+
+    switch (record_of.status) {
+        .single, .divorced, .widowed => {
+            // Meeting somebody. Where it happens is carried for the life of
+            // the edge, because it is the thing people tell each other.
+            if (partner != store_mod.nobody) return;
+            const pool = reputation_mod.datingPool(world.standing[idx]);
+            const h = rng.derive(world.config.seed, person, world.clock.tick, .relation_meet);
+            if (!rng.chance(h, fixed.mul(pool, fixed.fromBps(90)))) return;
+
+            // Somebody they already know, or somebody from wherever they
+            // currently spend their days, which for somebody in a programme or
+            // a shelter is that programme or that shelter.
+            const meeting: relation.Meeting = if (world.progress[idx].hardship == .dependency)
+                .a_treatment_programme
+            else if (world.progress[idx].hardship == .unsheltered or world.progress[idx].hardship == .living_in_a_vehicle)
+                .a_shelter
+            else if (world.record[idx].case.stage == .incarcerated)
+                .inside
+            else if (world.employment[idx].employed())
+                .work
+            else if (world.education[idx].enrolment.active)
+                .school
+            else
+                .an_app;
+
+            // Who they meet. A host can introduce somebody, and when none
+            // does the engine pairs people itself, because an NPC who never
+            // meets anybody is not living their own life and a headless
+            // lifetime would never form a couple at all.
+            const candidate = findSomebody(world, person, idx, seekingFor(meeting), years);
+            if (candidate == store_mod.nobody) return;
+
+            world.edges.touchBothFrom(&world.people, person, candidate, .partner, .{
+                .closeness = fixed.fromBps(3000),
+                .affection = fixed.fromBps(3000),
+                .attraction = fixed.fromBps(5000),
+                .trust = fixed.fromBps(1500),
+            }, meeting, world.clock.now) catch return;
+
+            world.people.spouse[idx] = candidate;
+            if (world.people.resolve(candidate)) |other| {
+                world.people.spouse[other] = person;
+                world.marriage[other].status = .cohabiting;
+                world.marriage[other].spouse = person;
+            }
+            record_of.status = .cohabiting;
+            record_of.spouse = candidate;
+            record(world, person, idx, .relationship_start, @intFromEnum(meeting), candidate);
+            world.publish(.{
+                .kind = .relationship_changed,
+                .person = person,
+                .other = candidate,
+                .minute = world.clock.now,
+                .detail = @intFromEnum(meeting),
+            });
+        },
+        .cohabiting, .engaged => {
+            if (partner == store_mod.nobody) {
+                record_of.status = .single;
+                return;
+            }
+            // Two people who live together see each other every day, which is
+            // what keeps a closeness up. Without this the edge decays to
+            // nothing between months and nobody ever marries anybody.
+            world.edges.touchBoth(&world.people, person, partner, .partner, .{
+                .closeness = fixed.fromBps(900),
+                .affection = fixed.fromBps(300),
+                .trust = fixed.fromBps(250),
+            }, world.clock.now) catch {};
+            const edge = world.edges.get(&world.people, person, partner, world.today());
+            const closeness = if (edge) |e| e.closeness else 0;
+            const h = rng.derive(world.config.seed, person, world.clock.tick, .relation_response);
+            if (rng.chance(h, fixed.mul(closeness, fixed.fromBps(150)))) {
+                record_of.status = if (record_of.ended_minute > 0) .remarried else .married;
+                record_of.spouse = partner;
+                record_of.began_minute = world.clock.now;
+                record_of.stage = .none;
+                record_of.grounds = .irreconcilable;
+                world.finance[idx].filing_status = 1;
+                record(world, person, idx, .married, 0, partner);
+                reputation_mod.witnessed(&world.standing[idx], .family, .reliability_shown, 6);
+            }
+        },
+        .married, .remarried => {
+            if (partner == store_mod.nobody) {
+                record_of.status = .widowed;
+                record_of.ended_minute = world.clock.now;
+                record(world, person, idx, .relationship_end, 0, store_mod.nobody);
+                return;
+            }
+            world.edges.touchBoth(&world.people, person, partner, .spouse, .{
+                .closeness = fixed.fromBps(700),
+                .affection = fixed.fromBps(200),
+            }, world.clock.now) catch {};
+            const edge = world.edges.get(&world.people, person, partner, world.today());
+            const tension = if (edge) |e| e.tension else 0;
+            const trust = if (edge) |e| e.trust else fixed.half;
+
+            // What actually ends marriages, in the order the research puts
+            // them: money, a dependency, and the distance that grows out of
+            // both.
+            const money_pressure = if (world.households.get(world.people.household[idx])) |house| house.housingBurden() else fixed.half;
+            const strain = fixed.unit(
+                fixed.mul(tension, fixed.fromBps(4500)) +
+                    fixed.mul(money_pressure, fixed.fromBps(2500)) +
+                    fixed.mul(world.mind[idx].dependency, fixed.fromBps(2500)) +
+                    fixed.mul(fixed.one - trust, fixed.fromBps(2000)),
+            );
+            const h = rng.derive(world.config.seed, person, world.clock.tick, .relation_response);
+            // Four in ten marriages end. A hundred and ten basis points a month
+            // against a typical strain produced two divorces in a hundred and
+            // twenty marriages, which is not a country anybody lives in.
+            if (rng.chance(h, fixed.mul(strain, fixed.fromBps(420)))) {
+                record_of.status = .separated;
+                record_of.stage = .separated;
+                record_of.months_at_stage = 0;
+                record_of.grounds = if (world.mind[idx].dependency > fixed.fromBps(6000))
+                    .addiction
+                else if (money_pressure > fixed.fromBps(5000))
+                    .money
+                else
+                    .growing_apart;
+                record_of.contested = tension > fixed.fromBps(6000);
+                record(world, person, idx, .separated, @intFromEnum(record_of.grounds), partner);
+            }
+        },
+        .separated, .divorcing => {
+            if (record_of.status == .separated) record_of.status = .divorcing;
+            const edge = world.edges.get(&world.people, person, record_of.spouse, world.today());
+            const closeness = if (edge) |e| e.closeness else 0;
+            if (marriage_mod.reconciles(record_of.*, closeness, world.config.seed, person, world.clock.tick)) {
+                record_of.status = .married;
+                record_of.stage = .none;
+                record(world, person, idx, .relationship_start, 0, record_of.spouse);
+                return;
+            }
+
+            if (marriage_mod.advanceStage(record_of)) {
+                finaliseDivorce(world, person, idx);
+            }
+        },
+    }
+
+    // What outlives it, paid every month whether or not it is affordable.
+    if (record_of.child_support_cents > 0 or record_of.spousal_support_cents > 0) {
+        const owed = record_of.child_support_cents + record_of.spousal_support_cents;
+        const paid = world.book.spend(idx, .checking, .debt_service, owed);
+        if (paid < owed) {
+            record_of.arrears_cents += owed - paid;
+            world.pressures[idx].set(.debt_service_burden);
+            if (record_of.arrears_cents > owed * 3) record_of.enforced = true;
+        } else if (record_of.arrears_cents > 0) {
+            // Paying on time chips at what is behind.
+            const toward = world.book.spend(idx, .checking, .debt_service, @divTrunc(record_of.arrears_cents, 24));
+            record_of.arrears_cents -= toward;
+        }
+        if (record_of.spousal_support_months_left > 0) {
+            record_of.spousal_support_months_left -= 1;
+            if (record_of.spousal_support_months_left == 0) record_of.spousal_support_cents = 0;
+        }
+
+        // An order that no longer matches what somebody earns can be changed,
+        // which is the route out of arrears almost nobody knows about.
+        if (marriage_mod.modificationWarranted(
+            record_of.child_support_cents,
+            world.employment[idx].monthly_wage_cents,
+            childrenOf(world, idx),
+            record_of.custody,
+            world.people.region[idx],
+        )) {
+            record_of.child_support_cents = marriage_mod.childSupport(
+                childrenOf(world, idx),
+                world.employment[idx].monthly_wage_cents,
+                world.employment[idx].monthly_wage_cents,
+                record_of.custody,
+                world.people.region[idx],
+            );
+            record(world, person, idx, .legal_event, 0, record_of.spouse);
+        }
+    }
+}
+
+/// Who is plausibly in the same room. Where somebody spends their days decides
+/// who they could meet at all, which is most of why people pair with people
+/// from their own circumstances.
+fn seekingFor(meeting: relation.Meeting) relation.Meeting {
+    return meeting;
+}
+
+/// Draws somebody out of the region's population. Until this moment they were
+/// a statistic; from here they are a person with a history, and the same seed
+/// draws the same person every time.
+///
+/// This is what lets a life meet anybody at all. A world holding only one
+/// family has nobody in it to meet, and without the draw a headless lifetime
+/// never forms a couple, never has grandchildren, and the generational story
+/// the whole engine is for never starts.
+pub fn drawStranger(world: *World, region_id: u16, around_age_years: u32, seed_offset: u64) Id {
+    const h = rng.derive(world.config.seed, seed_offset, world.clock.tick, .region_draw);
+
+    // An age near the person they are being drawn for, which is who somebody
+    // actually meets.
+    const spread: i64 = @intCast(rng.below(h, 9));
+    const years: i64 = @max(@as(i64, @intCast(around_age_years)) + spread - 4, 18);
+    const born = world.clock.now -| @as(u64, @intCast(years)) * 365 * calendar.minutes_per_day;
+
+    const stranger = world.people.spawn(born) catch return store_mod.nobody;
+    const idx = world.people.resolve(stranger).?;
+    world.people.region[idx] = region_id;
+    world.people.stage[idx] = aging.stageForAge(@intCast(years));
+    world.people.distance[idx] = 2;
+
+    genetics.resolve(&world.people, stranger, .{}, .{
+        .region_index = region_mod.byId(region_id).school_index,
+    }, world.config.seed, world.clock.tick +% seed_offset);
+    world.people.given_name[idx] = names.drawGiven(
+        calendar.dateOfMinute(born).year,
+        world.people.sex[idx],
+        world.config.seed,
+        stranger,
+        world.clock.tick,
+    );
+    world.people.family_name[idx] = names.drawFamily(world.config.seed, stranger, world.clock.tick);
+
+    // A history generated backwards from their age, so somebody met at thirty
+    // has thirty years behind them rather than nothing.
+    const schooling = rng.below(rng.stream(h, 1), 100);
+    if (schooling < 12) {
+        // Left school early, which is a real share of any population.
+    } else if (schooling < 55) {
+        world.education[idx].holdings.award(.high_school);
+    } else if (schooling < 75) {
+        world.education[idx].holdings.award(.high_school);
+        world.education[idx].holdings.award(.associate);
+    } else if (schooling < 92) {
+        world.education[idx].holdings.award(.high_school);
+        world.education[idx].holdings.award(.bachelor);
+    } else {
+        world.education[idx].holdings.award(.high_school);
+        world.education[idx].holdings.award(.bachelor);
+        world.education[idx].holdings.award(.master);
+    }
+    world.employment[idx].total_experience_months = @intCast(@max(@min((years - 18) * 12, 480), 0));
+
+    // A household of their own, costed from the region the way anybody's is.
+    const house = world.households.create(region_id, .renting) catch return stranger;
+    world.households.join(&world.people, house, stranger, .head) catch {};
+    if (world.households.get(house)) |home| {
+        home.housing_cost_cents = @intCast(@max(housing.marketRentCents(region_id, 1), 0));
+    }
+    world.book.open(idx, @intCast(rng.below(rng.stream(h, 2), 400_000)));
+    world.enterPresent(idx);
+    world.people.distance[idx] = 2;
+    world.leavePresent(idx);
+
+    jobSearch(world, stranger, idx);
+    record(world, stranger, idx, .born, region_id, store_mod.nobody);
+    return stranger;
+}
+
+/// Finds somebody who is also looking. Starts from a seeded offset so a whole
+/// region does not pair with whoever happens to sit at index zero, and refuses
+/// everything the engine's own age and kinship rules refuse.
+fn findSomebody(world: *World, person: Id, idx: u32, meeting: relation.Meeting, years: u32) Id {
+    _ = meeting;
+    const capacity = world.people.capacity;
+    if (capacity == 0) return store_mod.nobody;
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .relation_meet);
+    const start: u32 = @intCast(rng.below(h, capacity));
+
+    var scanned: u32 = 0;
+    while (scanned < capacity) : (scanned += 1) {
+        const other_index = (start + scanned) % capacity;
+        if (other_index == idx) continue;
+        if (world.people.state[other_index] != .alive) continue;
+
+        const other = world.people.idOf(other_index);
+        if (world.people.spouse[other_index] != store_mod.nobody) continue;
+        if (world.people.region[other_index] != world.people.region[idx]) continue;
+
+        // The age rule and the kinship rule are the engine's, in one place,
+        // failing closed.
+        if (!world.edges.romancePermitted(&world.people, person, other, world.clock.now)) continue;
+
+        // People pair within a band of their own age, widening as they get
+        // older, which is what the data says and what keeps a seventy year old
+        // from being matched with a twenty year old.
+        const other_years = aging.ageYears(world.people.born_minute[other_index], world.clock.now);
+        const band: u32 = 4 + years / 8;
+        const gap = if (years > other_years) years - other_years else other_years - years;
+        if (gap > band) continue;
+
+        return other;
+    }
+
+    // Nobody in the world yet. They are out there: the region has a population
+    // and this is where one of them becomes a person.
+    return drawStranger(world, world.people.region[idx], years, person);
+}
+
+fn childrenOf(world: *const World, idx: u32) u8 {
+    var count: u8 = 0;
+    var it = world.people.children(world.people.idOf(idx));
+    while (it.next()) |child| {
+        if (world.people.resolve(child)) |child_idx| {
+            if (aging.ageYears(world.people.born_minute[child_idx], world.clock.now) < 18) count +|= 1;
+        }
+    }
+    return count;
+}
+
+fn finaliseDivorce(world: *World, person: Id, idx: u32) void {
+    const record_of = &world.marriage[idx];
+    const spouse = record_of.spouse;
+    const spouse_idx = world.people.resolve(spouse);
+
+    const years_married = record_of.yearsMarried(world.clock.now);
+    const children = childrenOf(world, idx);
+    const my_income = world.employment[idx].monthly_wage_cents;
+    const their_income = if (spouse_idx) |other| world.employment[other].monthly_wage_cents else 0;
+
+    // The cost of the process itself, which is why some marriages do not end.
+    const assets = @max(world.book.netWorth(idx), 0);
+    record_of.legal_cost_cents = marriage_mod.legalCostCents(record_of.contested, children, assets);
+    const paid = world.book.spend(idx, .checking, .debt_service, record_of.legal_cost_cents);
+    if (paid < record_of.legal_cost_cents) {
+        world.book.borrow(idx, .checking, .personal_debt, record_of.legal_cost_cents - paid);
+    }
+
+    // Who gets what.
+    const rule = marriage_mod.propertyRuleFor(world.people.region[idx]);
+    const primary = my_income <= their_income;
+    const division = marriage_mod.divide(rule, years_married, my_income, their_income, 0, primary);
+    const savings = world.book.balance(idx, .savings);
+    if (savings > 0) {
+        const keep = @divTrunc(savings * division.share_bps, 10_000);
+        world.book.post(idx, .checking, .savings, keep);
+        _ = world.book.spend(idx, .savings, .discretionary, savings - keep);
+    }
+
+    // The children, and what follows from that.
+    if (children > 0) {
+        record_of.custody = if (primary) .joint_primary_one else .joint_equal;
+        const payer = !primary;
+        if (payer) {
+            record_of.child_support_cents = marriage_mod.childSupport(
+                children,
+                my_income,
+                their_income,
+                record_of.custody,
+                world.people.region[idx],
+            );
+        }
+    }
+
+    const support = marriage_mod.spousalSupport(years_married, my_income, their_income);
+    if (support.monthly_cents > 0 and my_income > their_income) {
+        record_of.spousal_support_cents = support.monthly_cents;
+        record_of.spousal_support_months_left = support.months;
+    }
+
+    record_of.status = .divorced;
+    record_of.ended_minute = world.clock.now;
+    world.people.spouse[idx] = store_mod.nobody;
+    world.finance[idx].filing_status = 0;
+    world.edges.end(&world.people, person, spouse, world.clock.now);
+    record(world, person, idx, .relationship_end, @intFromEnum(record_of.grounds), spouse);
+    world.pressures[idx].set(.relationship_breakdown);
+    reputation_mod.witnessed(&world.standing[idx], .family, .a_public_row, 3);
+
+    // The household splits, which for the lower earner is often the start of
+    // the housing instability the hardship table then picks up.
+    if (world.households.get(world.people.household[idx])) |house| {
+        if (house.member_count > 1) {
+            world.households.leave(&world.people, house.id, person);
+            const fresh = world.households.create(world.people.region[idx], .renting) catch return;
+            world.households.join(&world.people, fresh, person, .head) catch {};
+            if (world.households.get(fresh)) |new_house| {
+                new_house.housing_cost_cents = @intCast(@max(housing.marketRentCents(world.people.region[idx], 1), 0));
+            }
+            record(world, person, idx, .moved, 0, store_mod.nobody);
+        }
+    }
+}
+
+/// Whether a child arrives, and what the person decides to do about it. The
+/// paths are the ones people actually take, and the engine takes no view.
+pub fn parenthoodMonth(world: *World, person: Id, idx: u32) void {
+    const years = aging.ageYears(world.people.born_minute[idx], world.clock.now);
+    if (years < 16 or years > 48) return;
+    if (world.people.sex[idx] != .female) return;
+
+    const partner = world.people.spouse[idx];
+    const existing = childrenOf(world, idx);
+
+    // Spacing. Births are at least a year and a half apart, and the chance
+    // falls with each child already there, which is what keeps a family at the
+    // size families actually are rather than at ten.
+    var youngest_months: u32 = 10_000;
+    var children_it = world.people.children(person);
+    while (children_it.next()) |child| {
+        if (world.people.resolve(child)) |child_idx| {
+            youngest_months = @min(youngest_months, aging.ageMonths(world.people.born_minute[child_idx], world.clock.now));
+        }
+    }
+    if (youngest_months < 18) return;
+
+    const h = rng.derive(world.config.seed, person, world.clock.tick, .household_event);
+    // A low monthly chance that rises with a committed partner, which is where
+    // most births actually come from, and falls steeply with each child.
+    var base: Fx = if (partner != store_mod.nobody) fixed.fromBps(190) else fixed.fromBps(45);
+    base = fixed.mul(base, switch (existing) {
+        0 => fixed.one,
+        1 => fixed.fromBps(7000),
+        2 => fixed.fromBps(3500),
+        3 => fixed.fromBps(1500),
+        else => fixed.fromBps(500),
+    });
+    // And it falls with age the way fertility does.
+    if (years >= 40) base = fixed.mul(base, fixed.fromBps(2500));
+    if (!rng.chance(h, base)) return;
+
+    const household = world.households.get(world.people.household[idx]);
+    const situation: parenthood.Situation = .{
+        .age_years = @intCast(@min(years, 1000)),
+        .has_partner = partner != store_mod.nobody,
+        .partner_committed = world.marriage[idx].status.merged(),
+        .income_cents = if (household) |house| house.income_cents else world.employment[idx].monthly_wage_cents,
+        .liquid_cents = world.book.liquid(idx),
+        .family_support = fixed.unit(fixed.one - world.edges.isolation(&world.people, person, world.today())),
+        .in_education = world.education[idx].enrolment.active,
+        .ambition = traits_mod.get(world.people.traitVec(idx), .ambition),
+        .existing_children = existing,
+        .region_id = world.people.region[idx],
+        .wants_to_parent = traits_mod.get(world.people.traitVec(idx), .warmth),
+    };
+
+    const decision = parenthood.decide(situation, world.config.seed, person, world.clock.tick);
+    _ = world.book.spend(idx, .checking, .healthcare, decision.cost_cents);
+    record(world, person, idx, .decision, @intFromEnum(decision.path), partner);
+
+    if (!decision.path.childExists()) return;
+
+    // A child is born. Where they grow up is the next decision.
+    const child = world.beginLife(.{
+        .region = world.people.region[idx],
+        .mother = person,
+        .father = partner,
+        .household = if (decision.path.becomesAParent()) world.people.household[idx] else household_mod.no_household,
+        .synthesise_parents = false,
+    }) catch return;
+    record(world, person, idx, .child_born, @intFromEnum(decision.path), child);
+    // A child belongs in both parents' lives. Recording it only for whoever
+    // carried the pregnancy leaves a father with no children in his own record.
+    if (partner != store_mod.nobody) {
+        if (world.people.resolve(partner)) |partner_idx| {
+            record(world, partner, partner_idx, .child_born, @intFromEnum(decision.path), child);
+        }
+    }
+
+    if (years < 20) {
+        // Teenage parenthood, which the design names directly: the education
+        // in progress is often the thing that goes.
+        const effect = parenthood.teenEffect(@intCast(years), situation.family_support, situation.partner_committed);
+        const leaves = rng.chance(rng.stream(h, 3), fixed.fromBps(@intCast(effect.leaves_education_bps)));
+        if (leaves and world.education[idx].enrolment.active) {
+            world.education[idx].enrolment.active = false;
+            world.education[idx].enrolment.left_early = true;
+            world.education[idx].months_out = 0;
+            record(world, person, idx, .left_education, 0, store_mod.nobody);
+        }
+    }
+
+    if (!decision.path.becomesAParent()) {
+        // The child exists and is not being raised by this person, which is
+        // where the placement system begins.
+        if (world.people.resolve(child)) |child_idx| {
+            world.placement[child_idx] = .{
+                .kind = switch (decision.path) {
+                    .kinship_care => .kinship,
+                    .relinquish_for_adoption => .pre_adoptive,
+                    .safe_surrender => .shelter,
+                    else => .foster_family,
+                },
+                .reason = switch (decision.path) {
+                    .kinship_care => .relinquished,
+                    .relinquish_for_adoption => .relinquished,
+                    .safe_surrender => .safe_surrender,
+                    else => .abandonment,
+                },
+                .placements = 1,
+            };
+            record(world, child, child_idx, .housing_change, @intFromEnum(world.placement[child_idx].kind), person);
+        }
+    }
+}
+
+/// A childhood spent in care, or interrupted into it. Called every month for
+/// everybody under eighteen.
+pub fn placementMonth(world: *World, person: Id, idx: u32) void {
+    const years = aging.ageYears(world.people.born_minute[idx], world.clock.now);
+    if (years >= 18) {
+        // Aging out, which the engine says plainly is the hardest outcome it
+        // models, and which has supports beside it rather than nothing.
+        if (world.placement[idx].kind.inCare()) {
+            const lasting_adult = world.edges.closest(&world.people, person, world.today()) != null;
+            const outlook = placement_mod.agingOutOutlook(world.placement[idx], lasting_adult, world.config.seed, person);
+            world.placement[idx].kind = .aged_out;
+            record(world, person, idx, .housing_change, @intFromEnum(placement_mod.Kind.aged_out), store_mod.nobody);
+
+            const h = rng.derive(world.config.seed, person, world.clock.tick, .household_event);
+            if (rng.chance(h, fixed.fromBps(@intCast(outlook.homeless_within_a_year_bps)))) {
+                world.pressures[idx].set(.housing_cost_burden);
+                world.pressures[idx].set(.no_support_network);
+                world.pressures[idx].set(.no_savings_buffer);
+            }
+        }
+        return;
+    }
+
+    const in_care = world.placement[idx].kind.inCare();
+
+    if (!in_care) {
+        // Whether a childhood is interrupted at all. A conjunction, never one
+        // pressure, and poverty on its own is never a reason.
+        const house = world.households.get(world.people.household[idx]);
+        const mother_idx = world.people.resolve(world.people.mother[idx]);
+        const risk: placement_mod.Risk = .{
+            .resources = resourcesOf(world, idx),
+            .housing_unstable = if (house) |h| h.tenure.isHardship() else true,
+            .parental_dependency = if (mother_idx) |m| world.mind[m].dependency else 0,
+            .parental_incarceration = if (mother_idx) |m| world.record[m].case.stage == .incarcerated else false,
+            .parental_illness = if (mother_idx) |m| world.health[m].chronic_load else 0,
+            .adults = if (house) |h| h.adults() else 0,
+            // A school or a clinic is who sees it, which is why a rural county
+            // with neither sees less of it.
+            .observed = world.education[idx].enrolment.active or region_mod.byId(world.people.region[idx]).care_index > fixed.fromBps(3500),
+            .family_support = fixed.unit(fixed.one - world.edges.isolation(&world.people, person, world.today())),
+        };
+        const reason = placement_mod.removalReason(risk, world.config.seed, person, world.clock.tick);
+        if (reason == .none) return;
+
+        const kinship_available = world.edges.degreeOf(&world.people, person) > 2;
+        world.placement[idx] = .{
+            .kind = placement_mod.firstPlacement(reason, kinship_available, @intCast(years), world.config.seed, person, world.clock.tick),
+            .reason = reason,
+            .placements = 1,
+            .siblings_together = true,
+        };
+        record(world, person, idx, .hardship_entered, @intFromEnum(reason), store_mod.nobody);
+        return;
+    }
+
+    // In care: the months add up, the placement holds or it does not, and the
+    // work to go home either gets done or it does not.
+    world.placement[idx].months_here +|= 1;
+    world.placement[idx].months_in_care +|= 1;
+
+    const carer_quality = fixed.unit(fixed.one - world.edges.isolation(&world.people, person, world.today()));
+    if (!placement_mod.placementHolds(world.placement[idx], carer_quality, world.config.seed, person, world.clock.tick)) {
+        world.placement[idx].placements +|= 1;
+        world.placement[idx].months_here = 0;
+        world.placement[idx].kind = placement_mod.firstPlacement(
+            world.placement[idx].reason,
+            false,
+            @intCast(years),
+            world.config.seed,
+            person,
+            world.clock.tick +% 1,
+        );
+        record(world, person, idx, .moved, @intFromEnum(world.placement[idx].kind), store_mod.nobody);
+    }
+
+    const mother_idx = world.people.resolve(world.people.mother[idx]);
+    const parent_progress: Fx = if (mother_idx) |m| blk: {
+        const stable = if (world.households.get(world.people.household[m])) |h| h.tenure.stability() else 0;
+        const clean = fixed.one - world.mind[m].dependency;
+        const working: Fx = if (world.employment[m].employed()) fixed.fromBps(8000) else fixed.fromBps(2000);
+        break :blk fixed.unit(fixed.div(stable + clean + working, fixed.fromInt(3)));
+    } else 0;
+
+    world.placement[idx].plan_months_done +|= 1;
+    if (placement_mod.reunifies(world.placement[idx], parent_progress, world.config.seed, person, world.clock.tick)) {
+        world.placement[idx].kind = .reunified;
+        record(world, person, idx, .hardship_left, @intFromEnum(world.placement[idx].reason), store_mod.nobody);
+        return;
+    }
+
+    if (placement_mod.rightsTerminated(world.placement[idx], parent_progress)) {
+        world.placement[idx].rights_terminated = true;
+        // Adoption from care costs the family nothing and carries a subsidy,
+        // which is what makes it reachable for a household with no money.
+        const h = rng.derive(world.config.seed, person, world.clock.tick, .relation_meet);
+        if (rng.chance(h, fixed.fromBps(260))) {
+            world.placement[idx].kind = .adopted;
+            record(world, person, idx, .hardship_left, @intFromEnum(placement_mod.AdoptionRoute.from_foster_care), store_mod.nobody);
+        }
+    }
+}
+
+/// Chores and what an unfair split does, once a week.
+pub fn choresWeek(world: *World, house_id: u32) void {
+    const house = world.households.get(house_id) orelse return;
+    if (house_id >= world.rotas.len) return;
+    const rota = &world.rotas[house_id];
+    chores_mod.assign(rota, &world.people, house, world.clock.now, world.config.seed, world.clock.tick);
+
+    var chore_index: usize = 0;
+    while (chore_index < chores_mod.Chore.count) : (chore_index += 1) {
+        _ = chores_mod.doneThisWeek(rota, &world.people, @enumFromInt(chore_index), world.config.seed, world.clock.tick);
+    }
+
+    // Who resents whom. One per person per week at most, written as tension on
+    // a specific edge so it survives everything and surfaces in a conversation
+    // twenty years later.
+    var member: u8 = 0;
+    while (member < house.member_count) : (member += 1) {
+        const person = house.members[member];
+        const idx = world.people.resolve(person) orelse continue;
+        const resentment = chores_mod.resentmentFor(rota.*, &world.people, house, person) orelse continue;
+        world.edges.touch(&world.people, person, resentment.toward, .family, .{
+            .tension = fixed.mul(resentment.tension, fixed.fromBps(900)),
+        }, world.clock.now) catch {};
+        if (resentment.tension > fixed.fromBps(6000)) {
+            world.memories.remember(&world.people, person, .{
+                .tick = world.clock.tick,
+                .minute = world.clock.now,
+                .subject = resentment.toward,
+                .kind = .slight,
+                .valence = fixed.fromBps(2500),
+                .detail = @intFromEnum(resentment.about),
+            }, world.config.seed) catch {};
+        }
+        _ = idx;
     }
 }
 
@@ -979,7 +1958,17 @@ fn applyEvent(world: *World, person: Id, idx: u32, kind: event_mod.Kind) void {
         },
         .rent_increase => {
             if (world.households.get(world.people.household[idx])) |h| {
-                h.housing_cost_cents += @divTrunc(h.housing_cost_cents, 20);
+                // A rise is bounded by what the market bears. Compounding it
+                // without a ceiling is how a rent reaches a number no landlord
+                // could ask for and no integer could hold.
+                const ceiling: ledger.Cents = housing.marketRentCents(h.region, 3) * 2;
+                const raised = @as(ledger.Cents, h.housing_cost_cents) + @divTrunc(@as(ledger.Cents, h.housing_cost_cents), 20);
+                h.housing_cost_cents = @intCast(@max(@min(raised, ceiling), 0));
+                // And a rise the household cannot carry is a pressure rather
+                // than a bigger number: this is where people start looking.
+                if (h.housingBurden() > fixed.fromBps(4000)) {
+                    world.pressures[idx].set(.housing_cost_burden);
+                }
             }
         },
         .scam_attempt => {
@@ -1003,13 +1992,22 @@ fn applyEvent(world: *World, person: Id, idx: u32, kind: event_mod.Kind) void {
         else => {},
     }
 
-    record(world, person, idx, switch (kind) {
-        .layoff => .laid_off,
-        .promotion => .promoted,
+    // The branches above already wrote the records that belong to them, so
+    // only the events that wrote nothing are recorded here, and each under the
+    // kind it actually is rather than under a catch all.
+    const unrecorded: ?timeline_mod.Kind = switch (kind) {
+        .layoff, .promotion => null,
         .inheritance, .windfall => .purchase,
-        .natural_disaster => .legal_event,
-        else => .achievement,
-    }, @intFromEnum(kind), store_mod.nobody);
+        .car_breakdown, .appliance_failure => .purchase,
+        .rent_increase => .housing_change,
+        .natural_disaster => .hardship_entered,
+        .scam_attempt => .debt_taken,
+        .accident => null,
+        .reconnection, .reunion => .relationship_start,
+        .opportunity_offered => .achievement,
+        else => null,
+    };
+    if (unrecorded) |record_kind| record(world, person, idx, record_kind, @intFromEnum(kind), store_mod.nobody);
 }
 
 /// The whole advance, lived. The world's own tick moves the clock, the needs,
@@ -1057,9 +2055,20 @@ pub fn advance(world: *World, minutes: u64) world_mod.TickReport {
             if (month_now != month_before) {
                 month(world, person, idx);
                 considerEducation(world, person, idx);
-                if (!world.employment[idx].employed()) jobSearch(world, person, idx);
+                if (!world.employment[idx].employed() and world.employment[idx].separation != .retired) {
+                    jobSearch(world, person, idx);
+                }
             }
             if (year_now != year_before) year(world, person, idx);
+        }
+
+        // Chores are a household's argument rather than a person's, so they
+        // run once a week over the households rather than per person.
+        if (calendar.weekdayOfMinute(world.clock.now) == .sunday) {
+            var house_id: u32 = 1;
+            while (house_id < world.households.capacity) : (house_id += 1) {
+                if (world.households.get(house_id) != null) choresWeek(world, house_id);
+            }
         }
 
         // The regional markets move on the bulk cadence.

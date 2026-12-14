@@ -119,6 +119,27 @@ fn isParentOf(st: *const Store, parent: Id, child: Id) bool {
 /// grandparent. Closest wins, so a half sibling who is also a cousin reads as
 /// a half sibling.
 pub fn relation(st: *const Store, a: Id, b: Id) Kinship {
+    const blood = bloodRelation(st, a, b);
+    if (blood != .unrelated) return blood;
+
+    // Married into the family: a spouse of a blood relative, or the blood
+    // relative of a spouse. Checked against blood only, never against another
+    // in-law, because a chain of spouses has no end and following one is how
+    // this function recursed until the stack ran out.
+    const ia = st.resolve(a) orelse return .unrelated;
+    const ib = st.resolve(b) orelse return .unrelated;
+    const spouse_a = st.spouse[ia];
+    const spouse_b = st.spouse[ib];
+    if (spouse_a != store_mod.nobody and bloodRelation(st, spouse_a, b) != .unrelated) return .in_law;
+    if (spouse_b != store_mod.nobody and bloodRelation(st, a, spouse_b) != .unrelated) return .in_law;
+    if (spouse_a != store_mod.nobody and spouse_b != store_mod.nobody and
+        bloodRelation(st, spouse_a, spouse_b) != .unrelated) return .in_law;
+    return .unrelated;
+}
+
+/// Blood and marriage to this person only. Never recurses through anybody
+/// else's spouse.
+fn bloodRelation(st: *const Store, a: Id, b: Id) Kinship {
     if (a == store_mod.nobody or b == store_mod.nobody) return .unrelated;
     if (a == b) return .self;
     const ia = st.resolve(a) orelse return .unrelated;
@@ -162,14 +183,6 @@ pub fn relation(st: *const Store, a: Id, b: Id) Kinship {
         }
     }
     if (best) |k| return k;
-
-    // Married into the family: a spouse of a blood relative, or the blood
-    // relative of a spouse.
-    const spouse_a = st.spouse[ia];
-    const spouse_b = st.spouse[ib];
-    if (spouse_a != store_mod.nobody and relation(st, spouse_a, b) != .unrelated) return .in_law;
-    if (spouse_b != store_mod.nobody and relation(st, a, spouse_b) != .unrelated) return .in_law;
-
     return .unrelated;
 }
 
@@ -262,6 +275,34 @@ test "grandparents, aunts and cousins resolve" {
     try std.testing.expectEqual(Kinship.aunt_or_uncle, relation(&st, child, aunt));
     try std.testing.expectEqual(Kinship.niece_or_nephew, relation(&st, aunt, child));
     try std.testing.expectEqual(Kinship.cousin, relation(&st, child, cousin));
+}
+
+test "an in law is an in law and a chain of spouses is not a relation" {
+    var st = try Store.init(std.testing.allocator, 32);
+    defer st.deinit();
+
+    const mother = try st.spawn(0);
+    const sibling_one = try st.spawn(0);
+    const sibling_two = try st.spawn(0);
+    st.mother[st.resolve(sibling_one).?] = mother;
+    st.mother[st.resolve(sibling_two).?] = mother;
+    st.father[st.resolve(sibling_one).?] = mother;
+    st.father[st.resolve(sibling_two).?] = mother;
+
+    const spouse_of_one = try st.spawn(0);
+    st.spouse[st.resolve(sibling_one).?] = spouse_of_one;
+    st.spouse[st.resolve(spouse_of_one).?] = sibling_one;
+
+    // Your sibling's husband is your in law.
+    try std.testing.expectEqual(Kinship.in_law, relation(&st, sibling_two, spouse_of_one));
+
+    // And his sibling's husband is nothing to you at all, which is the chain
+    // that used to recurse until the stack ran out.
+    const his_sibling = try st.spawn(0);
+    const their_spouse = try st.spawn(0);
+    st.spouse[st.resolve(his_sibling).?] = their_spouse;
+    st.spouse[st.resolve(their_spouse).?] = his_sibling;
+    try std.testing.expectEqual(Kinship.unrelated, relation(&st, sibling_two, their_spouse));
 }
 
 test "romance is refused between blood relatives and allowed otherwise" {

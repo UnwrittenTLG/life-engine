@@ -58,6 +58,74 @@ pub const Kind = enum(u8) {
     }
 };
 
+/// Where two people met. It is carried for the life of the edge because it is
+/// the thing people actually tell each other, and because some of the places
+/// on this list are where a life turned: a shelter, a programme, a visiting
+/// room, a ward.
+pub const Meeting = enum(u8) {
+    born_into_it = 0,
+    school,
+    work,
+    the_neighbourhood,
+    through_somebody,
+    a_bar_or_a_party,
+    an_app,
+    a_congregation,
+    a_team_or_a_club,
+    the_service,
+    a_treatment_programme,
+    a_support_group,
+    a_shelter,
+    inside,
+    a_waiting_room,
+    a_courthouse,
+    a_bus_or_a_train,
+    a_queue,
+    online,
+
+    pub const count: usize = 19;
+
+    pub fn label(m: Meeting) []const u8 {
+        return switch (m) {
+            .born_into_it => "they were born into it",
+            .school => "school",
+            .work => "work",
+            .the_neighbourhood => "the neighbourhood",
+            .through_somebody => "somebody they both knew",
+            .a_bar_or_a_party => "a bar or a party",
+            .an_app => "an app",
+            .a_congregation => "a congregation",
+            .a_team_or_a_club => "a team or a club",
+            .the_service => "the service",
+            .a_treatment_programme => "a treatment programme",
+            .a_support_group => "a support group",
+            .a_shelter => "a shelter",
+            .inside => "inside",
+            .a_waiting_room => "a waiting room",
+            .a_courthouse => "a courthouse",
+            .a_bus_or_a_train => "a bus",
+            .a_queue => "a queue",
+            .online => "online",
+        };
+    }
+
+    /// Whether both of them were at the bottom of something when they met.
+    /// A relationship that started there carries a different weight, and the
+    /// dialogue system reads it.
+    pub fn metInHardship(m: Meeting) bool {
+        return switch (m) {
+            .a_treatment_programme, .a_support_group, .a_shelter, .inside, .a_waiting_room, .a_courthouse => true,
+            else => false,
+        };
+    }
+
+    /// How much a shared bottom binds two people, which is real and is why
+    /// these relationships are both stronger and more fragile than the rest.
+    pub fn bindsBps(m: Meeting) i64 {
+        return if (m.metInHardship()) 1_800 else 0;
+    }
+};
+
 /// The dimensions an edge carries. Closeness is contact and shared history,
 /// trust is whether a promise is believed, and the two move separately on
 /// purpose.
@@ -71,6 +139,8 @@ pub const Edge = struct {
     attraction: Fx = 0,
     tension: Fx = 0,
     obligation: Fx = 0,
+    /// Where they met, carried for the life of the edge.
+    met_at: Meeting = .through_somebody,
     last_touch_day: u32 = 0,
     next: u32 = store_mod.no_slot,
 };
@@ -249,6 +319,21 @@ pub const Graph = struct {
         change: Touch,
         now: u64,
     ) Error!void {
+        return self.touchFrom(st, from, to, kind, change, .through_somebody, now);
+    }
+
+    /// The same, saying where they met. Only the first touch records it: where
+    /// two people met does not change afterwards.
+    pub fn touchFrom(
+        self: *Graph,
+        st: *const Store,
+        from: Id,
+        to: Id,
+        kind: Kind,
+        change: Touch,
+        meeting: Meeting,
+        now: u64,
+    ) Error!void {
         if (from == to) return;
         const fi = st.resolve(from) orelse return;
         if (st.resolve(to) == null) return;
@@ -274,6 +359,7 @@ pub const Graph = struct {
             .from = from,
             .to = to,
             .kind = kind,
+            .met_at = meeting,
             .last_touch_day = today,
         };
         apply(&edge, change);
@@ -319,6 +405,20 @@ pub const Graph = struct {
         try self.touch(st, b, a, kind, change, now);
     }
 
+    pub fn touchBothFrom(
+        self: *Graph,
+        st: *const Store,
+        a: Id,
+        b: Id,
+        kind: Kind,
+        change: Touch,
+        meeting: Meeting,
+        now: u64,
+    ) Error!void {
+        try self.touchFrom(st, a, b, kind, change, meeting, now);
+        try self.touchFrom(st, b, a, kind, change, meeting, now);
+    }
+
     /// Ends a relationship without erasing it. An ex is a kind, not an absence,
     /// because the history is the point.
     pub fn end(self: *Graph, st: *const Store, a: Id, b: Id, now: u64) void {
@@ -349,6 +449,7 @@ pub const Graph = struct {
         to: Id,
         kind: Kind,
         values: Touch,
+        meeting: Meeting,
         last_touch_day: u32,
     ) Error!void {
         const fi = st.resolve(from) orelse return;
@@ -357,7 +458,7 @@ pub const Graph = struct {
         const slot = self.free_head;
         self.free_head = self.edges[slot].next;
 
-        var edge: Edge = .{ .from = from, .to = to, .kind = kind, .last_touch_day = last_touch_day };
+        var edge: Edge = .{ .from = from, .to = to, .kind = kind, .met_at = meeting, .last_touch_day = last_touch_day };
         edge.closeness = fixed.unit(values.closeness);
         edge.trust = fixed.unit(values.trust);
         edge.affection = fixed.unit(values.affection);
@@ -563,6 +664,36 @@ test "a permanent edge survives pressure on the degree bound" {
         try graph.touch(&st, person, other, .acquaintance, .{ .closeness = fixed.fromBps(9000) }, now);
     }
     try testing.expect(graph.get(&st, person, brother, today) != null);
+}
+
+test "where two people met is carried for the life of the edge" {
+    var st = try Store.init(testing.allocator, 16);
+    defer st.deinit();
+    var graph = try Graph.init(testing.allocator, 16, 64, 128);
+    defer graph.deinit();
+    const now = calendar.minuteOfDate(.{ .year = 2026, .month = 1, .day = 1 });
+    const today: u32 = @intCast(calendar.dayOfMinute(now));
+    const pair = try adultPair(&st, now);
+
+    try graph.touchFrom(&st, pair[0], pair[1], .friend, .{ .closeness = fixed.fromBps(4000) }, .a_treatment_programme, now);
+    const edge = graph.get(&st, pair[0], pair[1], today).?;
+    try testing.expectEqual(Meeting.a_treatment_programme, edge.met_at);
+    try testing.expect(edge.met_at.metInHardship());
+
+    // A later touch does not rewrite where they met.
+    try graph.touchFrom(&st, pair[0], pair[1], .close_friend, .{ .closeness = fixed.fromBps(2000) }, .work, now);
+    try testing.expectEqual(Meeting.a_treatment_programme, graph.get(&st, pair[0], pair[1], today).?.met_at);
+}
+
+test "every meeting place is named and the hard ones bind" {
+    inline for (0..Meeting.count) |i| {
+        const meeting: Meeting = @enumFromInt(i);
+        try testing.expect(meeting.label().len > 0);
+    }
+    try testing.expect(Meeting.a_shelter.metInHardship());
+    try testing.expect(Meeting.inside.metInHardship());
+    try testing.expect(!Meeting.a_bar_or_a_party.metInHardship());
+    try testing.expect(Meeting.a_support_group.bindsBps() > Meeting.an_app.bindsBps());
 }
 
 test "isolation reads one when nobody is there and falls as people arrive" {

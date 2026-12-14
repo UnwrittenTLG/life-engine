@@ -399,6 +399,68 @@ life_status life_world_branch(const life_world *world, life_person person, uint6
 uint32_t life_person_topics(const life_world *world, life_person speaker, life_person listener,
                             uint8_t place_kind, life_topic *out, uint32_t capacity);
 
+/* Who somebody is with, who they are responsible for, and what outlived the
+ * marriage. Every figure is whole cents. */
+typedef struct life_family {
+  life_person spouse;
+  int64_t child_support_cents;
+  int64_t spousal_support_cents;
+  int64_t arrears_cents;
+  int64_t legal_cost_cents;
+  uint64_t began_minute;
+  uint64_t ended_minute;
+  uint16_t years_married;
+  uint16_t spousal_support_months_left;
+  uint8_t children_under_eighteen;
+  uint8_t children_total;
+  uint8_t status;   /* life_marital_label names it */
+  uint8_t grounds;  /* life_grounds_label names it */
+  uint8_t stage;
+  uint8_t custody;  /* life_custody_label names it */
+  uint8_t contested;
+  uint8_t enforced;
+  uint8_t met_at;   /* life_meeting_label names it */
+} life_family;
+
+/* Where a childhood is being spent when it is not at home, and what leaving
+ * care looks like from here. The outlook figures are probabilities in basis
+ * points, not verdicts. */
+typedef struct life_placement {
+  uint32_t household;
+  uint16_t months_here;
+  uint16_t months_in_care;
+  uint16_t plan_months_done;
+  uint16_t plan_months_needed;
+  uint8_t kind;    /* life_placement_label names it */
+  uint8_t reason;  /* life_care_reason_label names it */
+  uint8_t placements;
+  uint8_t siblings_together;
+  uint8_t rights_terminated;
+  uint8_t extended_support;
+  uint8_t in_care;
+  int32_t instability;
+  int32_t homeless_within_a_year_bps;
+  int32_t has_credential_bps;
+  int32_t engaged_at_21_bps;
+  uint8_t has_a_lasting_adult;
+  uint8_t supports[8]; /* life_care_support_label names each */
+  uint8_t support_count;
+} life_placement;
+
+/* How somebody is spoken of, circle by circle. They do not average: a person
+ * can be respected at work and finished at church. */
+typedef struct life_standing {
+  int32_t value[8];          /* life_circle_label names each index */
+  uint16_t quiet_months[8];
+  uint8_t best_circle;       /* plus one; zero means nowhere in particular */
+  uint8_t worst_circle;
+  int32_t dating_pool;
+} life_standing;
+
+life_status life_person_family(const life_world *world, life_person person, life_family *out);
+life_status life_person_placement(const life_world *world, life_person person, life_placement *out);
+life_status life_person_standing(const life_world *world, life_person person, life_standing *out);
+
 /* Every string below is static and must never be freed. */
 const char *life_given_name(uint16_t packed_name);
 const char *life_family_name(uint16_t index);
@@ -420,6 +482,16 @@ const char *life_exit_label(uint8_t exit);
 const char *life_topic_label(uint8_t topic);
 const char *life_life_state_label(uint8_t state);
 const char *life_account_label(uint8_t category);
+const char *life_marital_label(uint8_t status);
+const char *life_custody_label(uint8_t custody);
+const char *life_grounds_label(uint8_t grounds);
+const char *life_placement_label(uint8_t kind);
+const char *life_care_reason_label(uint8_t reason);
+const char *life_care_support_label(uint8_t support);
+const char *life_circle_label(uint8_t circle);
+const char *life_meeting_label(uint8_t meeting);
+const char *life_chore_label(uint8_t chore);
+const char *life_parenthood_label(uint8_t path);
 
 #ifdef __cplusplus
 }

@@ -157,6 +157,41 @@ int main(void) {
   }
   check(strlen(life_hardship_label(1)) > 0, "a hardship has a label");
 
+  /* Who they are with, who they are responsible for, and what people have
+   * heard, all read across the boundary. */
+  life_family family;
+  memset(&family, 0, sizeof family);
+  check(life_person_family(world, person, &family) == LIFE_OK, "the family reads");
+  check(strlen(life_marital_label(family.status)) > 0, "a marital status has a label");
+  check(strlen(life_custody_label(family.custody)) > 0, "a custody shape has a label");
+  check(strlen(life_grounds_label(family.grounds)) > 0, "grounds have a label");
+  check(strlen(life_meeting_label(family.met_at)) > 0, "where they met has a label");
+  check(family.children_total >= family.children_under_eighteen, "children add up");
+
+  life_placement placement;
+  memset(&placement, 0, sizeof placement);
+  check(life_person_placement(world, person, &placement) == LIFE_OK, "the placement reads");
+  check(strlen(life_placement_label(placement.kind)) > 0, "a placement has a label");
+  check(strlen(life_care_reason_label(placement.reason)) > 0, "a reason has a label");
+  /* The outlook is a probability, never a verdict. */
+  check(placement.homeless_within_a_year_bps > 0 && placement.homeless_within_a_year_bps < 10000,
+        "the aging out outlook is a probability");
+  check(placement.support_count >= 5, "somebody leaving care always has something to reach for");
+  for (uint8_t i = 0; i < placement.support_count; i++) {
+    check(strlen(life_care_support_label(placement.supports[i])) > 0, "every support has a label");
+  }
+
+  life_standing standing;
+  memset(&standing, 0, sizeof standing);
+  check(life_person_standing(world, person, &standing) == LIFE_OK, "the standing reads");
+  for (int i = 0; i < 8; i++) {
+    check(standing.value[i] >= 0 && standing.value[i] <= LIFE_FIXED_ONE, "a standing is in the unit interval");
+    check(strlen(life_circle_label((uint8_t)i)) > 0, "every circle has a label");
+  }
+  check(standing.dating_pool > 0, "a dating pool is never nothing");
+  check(strlen(life_chore_label(0)) > 0, "a chore has a label");
+  check(strlen(life_parenthood_label(0)) > 0, "a parenthood path has a label");
+
   life_route routes[32];
   uint32_t route_count = life_world_life_map(world, person, routes, 32);
   check(route_count > 0, "the life map offers a route");

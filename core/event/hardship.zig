@@ -16,6 +16,7 @@ pub const Hardship = enum(u8) {
     none = 0,
     job_loss,
     housing_instability,
+    living_in_a_vehicle,
     unsheltered,
     bankruptcy,
     medical_debt,
@@ -36,13 +37,14 @@ pub const Hardship = enum(u8) {
     fraud_victim,
     food_insecurity,
 
-    pub const count: usize = 22;
+    pub const count: usize = 23;
 
     pub fn label(h: Hardship) []const u8 {
         return switch (h) {
             .none => "nothing",
             .job_loss => "out of work",
             .housing_instability => "housing that is not holding",
+            .living_in_a_vehicle => "living in a car",
             .unsheltered => "nowhere to stay",
             .bankruptcy => "debt beyond what can be paid",
             .medical_debt => "medical bills that cannot be paid",
@@ -283,6 +285,12 @@ pub const Exit = enum(u8) {
     }
 };
 
+/// How long before anything new can begin after leaving a hardship.
+pub const cooldown_months: u16 = 6;
+/// And how long before the same one can recur, which is longer because a life
+/// that cycles through one crisis forever is a bug rather than a story.
+pub const same_hardship_cooldown_months: u16 = 30;
+
 pub const max_pressures: usize = 6;
 pub const max_exits: usize = 6;
 
@@ -343,7 +351,8 @@ fn row(
 
 pub const table = [_]Definition{
     row(.job_loss, &.{ .lost_work, .no_savings_buffer, .regional_shock, .record_in_the_way }, 2, &.{ .unemployment_benefit, .new_job, .retraining, .relocation, .gig_work, .household_support }, .housing_instability, 9, false),
-    row(.housing_instability, &.{ .housing_cost_burden, .income_below_costs, .no_savings_buffer, .lost_work, .no_support_network }, 3, &.{ .emergency_assistance, .roommate_share, .household_support, .income_recovery, .relocation, .subsidised_unit }, .unsheltered, 8, false),
+    row(.housing_instability, &.{ .housing_cost_burden, .income_below_costs, .no_savings_buffer, .lost_work, .no_support_network }, 3, &.{ .emergency_assistance, .roommate_share, .household_support, .income_recovery, .relocation, .subsidised_unit }, .living_in_a_vehicle, 8, false),
+    row(.living_in_a_vehicle, &.{ .housing_cost_burden, .no_savings_buffer, .lost_work, .no_support_network, .record_in_the_way }, 3, &.{ .emergency_assistance, .rapid_rehousing, .roommate_share, .income_recovery, .relocation, .shelter_programme }, .unsheltered, 10, true),
     row(.unsheltered, &.{ .housing_cost_burden, .no_support_network, .no_savings_buffer, .health_event, .record_in_the_way }, 3, &.{ .shelter_programme, .emergency_assistance, .rapid_rehousing, .outreach_contact, .document_replacement, .housing_voucher }, .none, 0, true),
     row(.bankruptcy, &.{ .debt_service_burden, .income_below_costs, .lost_work, .health_event }, 2, &.{ .debt_discharge, .debt_restructuring, .payment_plan, .rebuilt_credit }, .none, 0, false),
     row(.medical_debt, &.{ .health_event, .no_insurance, .income_below_costs, .no_savings_buffer }, 2, &.{ .charity_care, .bill_negotiation, .payment_plan, .assistance_programme, .debt_discharge }, .bankruptcy, 24, false),
@@ -508,6 +517,20 @@ pub const Progress = struct {
     /// Times this person has come out of a hardship, which the end of life
     /// record counts as times started over.
     exits_taken: u16 = 0,
+    /// Months before anything new can begin, and which one was just left.
+    /// Leaving a hardship and falling straight back into it the next month is
+    /// not a life, it is a loop, and this is what stops it.
+    cooldown_months: u16 = 0,
+    last_left: Hardship = .none,
+    months_since_last: u16 = 0,
+
+    /// Whether anything new may begin yet. A general wait after any hardship,
+    /// and a much longer one before the same hardship can recur.
+    pub fn mayEnter(self: Progress, hardship: Hardship) bool {
+        if (self.cooldown_months > 0) return false;
+        if (hardship == self.last_left and self.months_since_last < same_hardship_cooldown_months) return false;
+        return true;
+    }
 
     pub fn compounding(self: Progress) bool {
         const definition = definitionOf(self.hardship) orelse return false;
@@ -632,6 +655,18 @@ test "exposure lists every hardship the pressures reach" {
     }
     try testing.expect(saw_job_loss);
     try testing.expect(saw_food);
+}
+
+test "leaving a hardship holds the next one off for a while" {
+    var progress: Progress = .{ .exits_taken = 1, .cooldown_months = cooldown_months, .last_left = .job_loss };
+    try testing.expect(!progress.mayEnter(.housing_instability));
+
+    progress.cooldown_months = 0;
+    try testing.expect(progress.mayEnter(.housing_instability));
+    // And the same one is held off much longer.
+    try testing.expect(!progress.mayEnter(.job_loss));
+    progress.months_since_last = same_hardship_cooldown_months;
+    try testing.expect(progress.mayEnter(.job_loss));
 }
 
 test "compounding has a clock the player can read" {

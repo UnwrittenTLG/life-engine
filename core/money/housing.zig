@@ -251,6 +251,9 @@ pub fn routesFrom(tenure: Tenure) Routes {
         .unsheltered => &[_]Route{ .shelter_intake, .emergency_assistance, .rapid_rehousing, .family_takes_them_in },
         .shelter => &[_]Route{ .rapid_rehousing, .housing_voucher, .subsidised_unit, .income_recovery, .family_takes_them_in },
         .unstable => &[_]Route{ .emergency_assistance, .roommate_share, .family_takes_them_in, .income_recovery, .relocation },
+        // A car at least moves, which is why relocation is on this list and
+        // not on the one below it.
+        .vehicle => &[_]Route{ .shelter_intake, .emergency_assistance, .rapid_rehousing, .roommate_share, .relocation, .income_recovery },
         .with_family => &[_]Route{ .income_recovery, .roommate_share },
         .shared => &[_]Route{ .income_recovery, .relocation },
         .renting => &[_]Route{ .income_recovery, .relocation, .roommate_share },
@@ -273,7 +276,8 @@ pub fn fallBack(tenure: Tenure) Tenure {
         .owned_mortgaged => .renting,
         .renting, .subsidised, .shared => .with_family,
         .with_family => .unstable,
-        .unstable => .shelter,
+        .unstable => .vehicle,
+        .vehicle => .shelter,
         .shelter => .unsheltered,
         .unsheltered => .unsheltered,
     };
@@ -284,6 +288,7 @@ pub fn stepUp(tenure: Tenure) Tenure {
     return switch (tenure) {
         .unsheltered => .shelter,
         .shelter => .subsidised,
+        .vehicle => .unstable,
         .unstable => .shared,
         .with_family => .renting,
         .shared => .renting,
@@ -353,7 +358,7 @@ test "a mortgage quote carries its escrow and prices off the score" {
 }
 
 test "every hardship tenure has at least two routes out" {
-    inline for (0..9) |i| {
+    inline for (0..10) |i| {
         const tenure: Tenure = @enumFromInt(i);
         const routes = routesFrom(tenure);
         if (tenure.isHardship()) {
@@ -368,7 +373,8 @@ test "falling is one step at a time and climbing back is possible from the botto
     try testing.expectEqual(Tenure.renting, fallBack(.owned_mortgaged));
     try testing.expectEqual(Tenure.with_family, fallBack(.renting));
     try testing.expectEqual(Tenure.unstable, fallBack(.with_family));
-    try testing.expectEqual(Tenure.shelter, fallBack(.unstable));
+    try testing.expectEqual(Tenure.vehicle, fallBack(.unstable));
+    try testing.expectEqual(Tenure.shelter, fallBack(.vehicle));
     try testing.expectEqual(Tenure.unsheltered, fallBack(.shelter));
 
     // From the very bottom, a chain of step ups reaches ownership. If this

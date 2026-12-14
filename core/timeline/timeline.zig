@@ -253,7 +253,9 @@ pub fn summarise(log: *const Log, st: *const Store, person: Id, now: u64) Summar
     var it = log.find(.{ .person = person });
     while (it.next()) |record| {
         switch (record.kind) {
-            .moved, .housing_change => out.homes += 1,
+            // A move is a new home. A rent rising is a housing change and is
+            // not a place somebody lived, which is why the two are counted apart.
+            .moved => out.homes += 1,
             .hired => out.occupations += 1,
             .child_born => out.children += 1,
             .graduated => out.graduations += 1,
@@ -340,6 +342,7 @@ test "the summary counts what actually happened" {
     _ = try log.append(.{ .person = person, .kind = .hired });
     _ = try log.append(.{ .person = person, .kind = .hired });
     _ = try log.append(.{ .person = person, .kind = .moved });
+    _ = try log.append(.{ .person = person, .kind = .housing_change });
     _ = try log.append(.{ .person = person, .kind = .child_born });
     _ = try log.append(.{ .person = person, .kind = .hardship_entered });
     _ = try log.append(.{ .person = person, .kind = .hardship_left });
@@ -357,6 +360,8 @@ test "the summary counts what actually happened" {
     try testing.expectEqual(@as(u16, 1), summary.hardships_entered);
     try testing.expectEqual(@as(u16, 1), summary.times_started_over);
     try testing.expectEqual(@as(u16, 90), summary.years);
+    // One move is one home; the rent rising beside it is not another.
+    try testing.expectEqual(@as(u16, 1), summary.homes);
     try testing.expect(summary.chapter_moments >= 5);
 }
 

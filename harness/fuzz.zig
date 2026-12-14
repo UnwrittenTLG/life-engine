@@ -152,6 +152,25 @@ pub const Report = struct {
     income_total_cents: i64 = 0,
     expense_total_cents: i64 = 0,
     exits_total: u32 = 0,
+    /// What a life held, counted from the record rather than guessed. This is
+    /// the half of the report that says whether the simulation produces lives
+    /// anybody would recognise.
+    married: u32 = 0,
+    divorced: u32 = 0,
+    widowed: u32 = 0,
+    never_partnered: u32 = 0,
+    children_total: u32 = 0,
+    childless: u32 = 0,
+    teen_parents: u32 = 0,
+    retired: u32 = 0,
+    in_care_as_a_child: u32 = 0,
+    adopted: u32 = 0,
+    aged_out_of_care: u32 = 0,
+    convicted: u32 = 0,
+    bankrupt: u32 = 0,
+    unsheltered_ever: u32 = 0,
+    dependency_ever: u32 = 0,
+    recovered_from_dependency: u32 = 0,
 
     pub fn violationTotal(r: Report) u32 {
         var total: u32 = 0;
@@ -398,6 +417,46 @@ pub fn run(gpa: std.mem.Allocator, lifetimes: u32, base_seed: u64) !Report {
             report.cause_counts[world.people.death_cause[idx]] +|= 1;
         }
 
+        // What the life actually held, read off the record and the state.
+        const marriage_state = world.marriage[idx];
+        if (marriage_state.began_minute > 0) report.married += 1 else report.never_partnered += 1;
+        if (marriage_state.status == .divorced) report.divorced += 1;
+        if (marriage_state.status == .widowed) report.widowed += 1;
+        if (world.employment[idx].separation == .retired) report.retired += 1;
+        if (world.record[idx].convictions > 0) report.convicted += 1;
+        if (world.placement[idx].months_in_care > 0) report.in_care_as_a_child += 1;
+        if (world.placement[idx].kind == .adopted) report.adopted += 1;
+        if (world.placement[idx].kind == .aged_out) report.aged_out_of_care += 1;
+        if (world.mind[idx].dependency > fixed.fromBps(2000)) report.dependency_ever += 1;
+        if (world.mind[idx].clean_months > 24 and world.mind[idx].relapses > 0) report.recovered_from_dependency += 1;
+
+        var own_children: u32 = 0;
+        var youngest_at: u16 = 999;
+        // Counted once per life rather than once per record: a hardship that
+        // recurs is one life, not twenty, and counting the events turned a
+        // hundred and twenty eight lives into twelve hundred bankruptcies.
+        var was_unsheltered = false;
+        var was_bankrupt = false;
+        for (world.records.slice()) |entry| {
+            if (entry.person != person) continue;
+            switch (entry.kind) {
+                .child_born => {
+                    own_children += 1;
+                    youngest_at = @min(youngest_at, entry.age_years);
+                },
+                .hardship_entered => {
+                    if (entry.detail == @intFromEnum(life.hardship.Hardship.unsheltered)) was_unsheltered = true;
+                    if (entry.detail == @intFromEnum(life.hardship.Hardship.bankruptcy)) was_bankrupt = true;
+                },
+                else => {},
+            }
+        }
+        if (was_unsheltered) report.unsheltered_ever += 1;
+        if (was_bankrupt) report.bankrupt += 1;
+        report.children_total += own_children;
+        if (own_children == 0) report.childless += 1;
+        if (youngest_at < 20) report.teen_parents += 1;
+
         const outcome = outcomeOf(world.education[idx].holdings.credential);
         report.bucket_outcomes[bucket_index][@intFromEnum(outcome)] +|= 1;
         report.income_total_cents +|= world.book.lifetime_income[idx];
@@ -456,6 +515,23 @@ pub fn print(report: Report) void {
         report.reached_forty,
     });
     std.debug.print("  recovery   {d} hardships left across the corpus\n", .{report.exits_total});
+
+    std.debug.print("  lives\n", .{});
+    std.debug.print("    partnered {d}, never partnered {d}, divorced {d}, widowed {d}\n", .{
+        report.married, report.never_partnered, report.divorced, report.widowed,
+    });
+    std.debug.print("    children {d} across {d} lives, childless {d}, a parent before twenty {d}\n", .{
+        report.children_total, report.lifetimes, report.childless, report.teen_parents,
+    });
+    std.debug.print("    retired {d}, convicted {d}, bankrupt {d}, unsheltered {d}\n", .{
+        report.retired, report.convicted, report.bankrupt, report.unsheltered_ever,
+    });
+    std.debug.print("    a childhood in care {d}, adopted {d}, aged out {d}\n", .{
+        report.in_care_as_a_child, report.adopted, report.aged_out_of_care,
+    });
+    std.debug.print("    a dependency {d}, of those in recovery {d}\n", .{
+        report.dependency_ever, report.recovered_from_dependency,
+    });
 
     std.debug.print("  outcomes by starting circumstance\n", .{});
     for (buckets, 0..) |bucket, i| {
