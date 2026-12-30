@@ -14,9 +14,9 @@ jobs:
       - name: Install the pinned zig
         run: |
           version=$(cat .zigversion)
-          curl -fsSL "https://ziglang.org/download/${version}/zig-macos-aarch64-${version}.tar.xz" -o zig.tar.xz
+          curl -fsSL "https://ziglang.org/download/${version}/zig-aarch64-macos-${version}.tar.xz" -o zig.tar.xz
           tar -xf zig.tar.xz
-          echo "$PWD/zig-macos-aarch64-${version}" >> "$GITHUB_PATH"
+          echo "$PWD/zig-aarch64-macos-${version}" >> "$GITHUB_PATH"
 
       - name: The toolchain is the pinned one
         run: |
@@ -68,9 +68,9 @@ jobs:
       - name: Install the pinned zig
         run: |
           version=$(cat .zigversion)
-          curl -fsSL "https://ziglang.org/download/${version}/zig-macos-aarch64-${version}.tar.xz" -o zig.tar.xz
+          curl -fsSL "https://ziglang.org/download/${version}/zig-aarch64-macos-${version}.tar.xz" -o zig.tar.xz
           tar -xf zig.tar.xz
-          echo "$PWD/zig-macos-aarch64-${version}" >> "$GITHUB_PATH"
+          echo "$PWD/zig-aarch64-macos-${version}" >> "$GITHUB_PATH"
       - name: Build everything cold
         run: |
           rm -rf .zig-cache
