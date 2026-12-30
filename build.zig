@@ -59,12 +59,19 @@ pub fn build(b: *std.Build) void {
 
     var runs: [harnesses.len]*std.Build.Step.Run = undefined;
     inline for (harnesses, 0..) |entry, i| {
+        // A measurement is only worth reading in the mode the engine ships
+        // in, so the bench is always built fast however the build was asked.
+        const is_bench = std.mem.eql(u8, entry.name, "bench");
         const module = b.createModule(.{
             .root_source_file = b.path(entry.source),
             .target = target,
-            .optimize = optimize,
+            .optimize = if (is_bench) .ReleaseFast else optimize,
         });
-        module.addImport("core", core);
+        module.addImport("core", if (is_bench) b.createModule(.{
+            .root_source_file = b.path("core/root.zig"),
+            .target = target,
+            .optimize = .ReleaseFast,
+        }) else core);
         if (std.mem.eql(u8, entry.name, "zeroalloc")) {
             module.addAnonymousImport("counting.zig", .{ .root_source_file = b.path("harness/counting.zig") });
         }
