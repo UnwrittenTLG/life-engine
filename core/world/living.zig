@@ -2490,8 +2490,6 @@ fn applyEvent(world: *World, person: Id, idx: u32, kind: event_mod.Kind) void {
 /// Hosts call this rather than `World.advance`, which is deliberately the
 /// lower layer.
 pub fn advance(world: *World, minutes: u64) world_mod.TickReport {
-    if (minutes < calendar.minutes_per_day) return world.advance(minutes);
-
     var report: world_mod.TickReport = .{};
     var remaining = minutes;
     while (remaining > 0) {

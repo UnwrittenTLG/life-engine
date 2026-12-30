@@ -71,6 +71,17 @@ pub const Role = enum(u8) {
     dependent_adult,
     roommate,
     relative,
+
+    pub fn label(r: Role) []const u8 {
+        return switch (r) {
+            .head => "the head of the household",
+            .partner => "a partner",
+            .child => "a child",
+            .dependent_adult => "a dependent adult",
+            .roommate => "a roommate",
+            .relative => "a relative",
+        };
+    }
 };
 
 pub const Household = struct {

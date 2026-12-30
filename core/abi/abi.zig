@@ -78,6 +78,8 @@ pub const abi_functions = [_][]const u8{
     "life_kinship",
     "life_person_relationship",
     "life_person_household",
+    "life_household_members",
+    "life_role_label",
     "life_given_name",
     "life_family_name",
     "life_stage_label",
@@ -999,6 +1001,32 @@ pub export fn life_person_household(world: ?*const World, person: u64, out: ?*Ho
     return .ok;
 }
 
+/// The ids of everyone in this person's household and what each of them is to
+/// it. A host rendering a house needs the ids before it can place anyone;
+/// life_person_household returns counts only, and life_kinship needs both ids
+/// before it can answer. The person asked about is included in the list.
+/// Writes up to capacity entries and returns the member count, which may be
+/// larger than what was written.
+pub export fn life_household_members(world: ?*const World, person: u64, out_people: ?[*]u64, out_roles: ?[*]u8, capacity: u32) u32 {
+    const w = world orelse return 0;
+    const idx = w.people.resolve(person) orelse return 0;
+    const h = w.households.get(w.people.household[idx]) orelse return 0;
+    const room = @min(@as(usize, capacity), h.member_count);
+    if (out_people) |people| {
+        for (0..room) |i| people[i] = h.members[i];
+    }
+    if (out_roles) |roles| {
+        for (0..room) |i| roles[i] = @intFromEnum(h.roles[i]);
+    }
+    return h.member_count;
+}
+
+/// Names a Role value from life_household_members.
+pub export fn life_role_label(role: u8) [*:0]const u8 {
+    if (role > @intFromEnum(household_mod.Role.relative)) return cstr("unknown");
+    return cstr(household_mod.Role.label(@enumFromInt(role)));
+}
+
 pub export fn life_given_name(packed_name: u16) [*:0]const u8 {
     return cstr(namestab.givenName(packed_name));
 }
@@ -1791,4 +1819,77 @@ test "the relationship and household views read across the boundary" {
     try testing.expect(house.income_cents > 0);
 
     try testing.expectEqual(@as(u8, @intFromEnum(family.Kinship.parent)), life_kinship(world, person, mother));
+}
+
+test "life_household_members returns every member and role" {
+    var desc: WorldDesc = .{ .seed = 1861, .people = 64, .edges = 256, .episodes = 256, .households = 16, .timeline = 256 };
+    var world: *World = undefined;
+    try testing.expectEqual(Status.ok, life_world_create(&desc, &world));
+    defer life_world_destroy(world);
+    var person: u64 = 0;
+    var birth: BirthDesc = .{ .synthesise_parents = 1 };
+    try testing.expectEqual(Status.ok, life_world_begin_life(world, &birth, &person));
+
+    var people: [16]u64 = @splat(0);
+    var roles: [16]u8 = @splat(0);
+    const count = life_household_members(world, person, &people, &roles, people.len);
+    try testing.expect(count >= 3);
+
+    // The list includes the person asked about, and every id resolves.
+    var found_self = false;
+    var parents: u8 = 0;
+    for (0..count) |i| {
+        try testing.expect(people[i] != 0);
+        if (people[i] == person) found_self = true;
+        if (life_kinship(world, person, people[i]) == @intFromEnum(family.Kinship.parent)) parents += 1;
+    }
+    try testing.expect(found_self);
+    try testing.expectEqual(@as(u8, 2), parents);
+
+    // Either array may be null, and the count returned is the member count
+    // whatever capacity was given, so a caller can size a buffer first.
+    try testing.expectEqual(count, life_household_members(world, person, null, null, 0));
+    try testing.expectEqual(count, life_household_members(world, person, &people, null, 1));
+
+    // Every role in range has a label; anything past the last one reads unknown.
+    try testing.expect(!std.mem.eql(u8, std.mem.span(life_role_label(0)), "unknown"));
+    try testing.expect(std.mem.eql(u8, std.mem.span(life_role_label(200)), "unknown"));
+
+    // An unknown person id resolves to nothing.
+    try testing.expectEqual(@as(u32, 0), life_household_members(world, 987_654, &people, &roles, people.len));
+}
+
+
+test "a life advanced in host-sized steps still goes to school and to work" {
+    // A host pumps a frame at a time, which is minutes, not days. Everything
+    // the day and month passes do has to happen on the day the clock crosses,
+    // whatever size the call that crossed it was.
+    var desc: WorldDesc = .{ .seed = 4242, .people = 256, .edges = 2048, .episodes = 2048, .households = 64, .timeline = 8192 };
+    var world: *World = undefined;
+    try testing.expectEqual(Status.ok, life_world_create(&desc, &world));
+    defer life_world_destroy(world);
+    var person: u64 = 0;
+    var birth: BirthDesc = .{ .synthesise_parents = 1, .household_income_cents = 320_000, .region = 1 };
+    try testing.expectEqual(Status.ok, life_world_begin_life(world, &birth, &person));
+
+    // 146 minutes is what a 60 fps frame is worth at a year a minute.
+    var sheet: Sheet = .{};
+    var steps: u32 = 0;
+    while (steps < 200_000) : (steps += 1) {
+        _ = life_world_advance(world, 146, null);
+        try testing.expectEqual(Status.ok, life_person_sheet(world, person, &sheet));
+        if (sheet.age_years >= 30 or sheet.alive == 0) break;
+    }
+    try testing.expect(sheet.alive != 0);
+    try testing.expect(sheet.age_years >= 30);
+
+    var education: EducationView = .{};
+    try testing.expectEqual(Status.ok, life_person_education(world, person, &education));
+    try testing.expect(education.courses_taken > 0);
+
+    var money: MoneyView = .{};
+    try testing.expectEqual(Status.ok, life_person_money(world, person, &money));
+    try testing.expect(money.lifetime_income_cents > 0);
+
+    try testing.expect(life_world_timeline_count(world) > 1);
 }

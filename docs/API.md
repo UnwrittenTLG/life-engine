@@ -58,6 +58,8 @@ gate rather than landing quietly.
 | `life_kinship` | `life_world` | `uint8_t` | What `b` is to `a`, read in that direction. |
 | `life_person_relationship` | `life_world` | `life_status` | One direction of an edge. The pair is two of these and they differ. |
 | `life_person_household` | `life_world` | `life_status` | Who lives with whom, and what the housing takes. |
+| `life_household_members` | `life_world` | `uint32_t` | The ids of a household's members and each one's role in it. |
+| `life_role_label` | none | `const char *` | Names a role value from `life_household_members`. |
 
 ## The lived systems
 

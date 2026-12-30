@@ -290,6 +290,20 @@ uint8_t life_kinship(const life_world *world, life_person a, life_person b);
 life_status life_person_relationship(const life_world *world, life_person from, life_person to, life_relationship *out);
 life_status life_person_household(const life_world *world, life_person person, life_household *out);
 
+/* The ids of everyone in this person's household and what each of them is to
+ * it. A host rendering a house needs the ids before it can place anyone;
+ * life_person_household returns counts only, and life_kinship needs both ids
+ * before it can answer. The person asked about is included in the list. Either
+ * array may be null, so call with both null and capacity 0 to size a buffer.
+ * Writes up to capacity entries and returns the member count, which may be
+ * larger than what was written. */
+uint32_t life_household_members(const life_world *world, life_person person,
+                                life_person *out_people, uint8_t *out_roles,
+                                uint32_t capacity);
+
+/* Names a role value from life_household_members. */
+const char *life_role_label(uint8_t role);
+
 /* The budget, as a host draws it. Every figure is whole cents. */
 typedef struct life_money {
   int64_t liquid_cents;
