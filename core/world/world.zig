@@ -1005,10 +1005,22 @@ pub const World = struct {
                 .closeness = fixed.fromBps(400) + fixed.mul(warmth, fixed.fromBps(400)),
                 .affection = fixed.fromBps(150),
             },
-            .help => .{
-                .closeness = fixed.fromBps(900),
-                .trust = fixed.fromBps(700),
-                .affection = fixed.fromBps(500),
+            .help => blk: {
+                // Helping somebody is seen by whoever shares a circle with
+                // them. Which circle depends on who they are to the helper.
+                const circle: reputation_mod.Circle = switch (kind) {
+                    .family, .partner, .spouse, .ex => .family,
+                    .coworker => .workplace,
+                    .classmate => .school,
+                    .neighbour => .neighbourhood,
+                    else => .friends,
+                };
+                reputation_mod.witnessed(&self.standing[idx], circle, .kindness_seen, 3);
+                break :blk .{
+                    .closeness = fixed.fromBps(900),
+                    .trust = fixed.fromBps(700),
+                    .affection = fixed.fromBps(500),
+                };
             },
             .argue => .{
                 .closeness = -fixed.fromBps(200),

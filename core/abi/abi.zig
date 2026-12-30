@@ -1893,3 +1893,37 @@ test "a life advanced in host-sized steps still goes to school and to work" {
 
     try testing.expect(life_world_timeline_count(world) > 1);
 }
+
+test "the things people see move a reputation" {
+    // Every Event the reputation table weights has to be reachable. These are
+    // the ones a life produces without a host reporting anything.
+    var desc: WorldDesc = .{ .seed = 77, .people = 512, .edges = 4096, .episodes = 4096, .households = 128, .timeline = 16384 };
+    var world: *World = undefined;
+    try testing.expectEqual(Status.ok, life_world_create(&desc, &world));
+    defer life_world_destroy(world);
+
+    // A corpus rather than one life: a single character need not be bankrupt,
+    // evicted, sacked and graduated.
+    var moved: [8]bool = @splat(false);
+    var seeded: u32 = 0;
+    while (seeded < 48) : (seeded += 1) {
+        var person: u64 = 0;
+        var birth: BirthDesc = .{ .synthesise_parents = 1, .region = @intCast(1 + seeded % 4), .household_income_cents = 90_000 + seeded * 7_000 };
+        if (life_world_begin_life(world, &birth, &person) != .ok) break;
+        const idx = world.people.resolve(person) orelse continue;
+        var years: u32 = 0;
+        while (years < 70) : (years += 1) {
+            var day: u32 = 0;
+            while (day < 365) : (day += 1) _ = life_world_advance(world, 1440, null);
+            if (!life_person_alive(world, person)) break;
+        }
+        for (0..8) |circle| {
+            if (world.standing[idx].value[circle] != fixed.half) moved[circle] = true;
+        }
+    }
+
+    // The family and the neighbourhood are where most of what people see
+    // lands, so a corpus this size has to have moved both.
+    try testing.expect(moved[@intFromEnum(reputation_mod.Circle.family)]);
+    try testing.expect(moved[@intFromEnum(reputation_mod.Circle.neighbourhood)]);
+}
