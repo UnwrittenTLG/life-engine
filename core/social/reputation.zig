@@ -440,3 +440,43 @@ test "a place greets somebody by what it has heard" {
     standing.value[@intFromEnum(Circle.neighbourhood)] = fixed.fromBps(500);
     try testing.expectEqual(Greeting.unwelcome, greeting(standing, .neighbourhood));
 }
+
+
+test "every event this engine reports reaches the circle it is reported to" {
+    // witnessed() drops an event that does not reach the circle it was given,
+    // and says nothing about it. A caller that picked the wrong circle is a
+    // line of code that does nothing, so the pairs the engine itself reports
+    // are checked here against the same rule.
+    const Pair = struct { circle: Circle, event: Event };
+    const reported = [_]Pair{
+        .{ .circle = .workplace, .event = .a_job_lost },
+        .{ .circle = .friends, .event = .a_job_lost },
+        .{ .circle = .workplace, .event = .years_of_quiet },
+        .{ .circle = .family, .event = .graduation },
+        .{ .circle = .school, .event = .graduation },
+        .{ .circle = .family, .event = .a_debt_unpaid },
+        .{ .circle = .neighbourhood, .event = .a_debt_unpaid },
+        .{ .circle = .family, .event = .a_bankruptcy },
+        .{ .circle = .neighbourhood, .event = .a_bankruptcy },
+        .{ .circle = .neighbourhood, .event = .an_eviction },
+        .{ .circle = .family, .event = .a_broken_promise },
+        .{ .circle = .family, .event = .kindness_seen },
+        .{ .circle = .workplace, .event = .kindness_seen },
+        .{ .circle = .school, .event = .kindness_seen },
+        .{ .circle = .neighbourhood, .event = .kindness_seen },
+        .{ .circle = .friends, .event = .kindness_seen },
+        .{ .circle = .family, .event = .a_public_row },
+        .{ .circle = .family, .event = .reliability_shown },
+        .{ .circle = .family, .event = .a_dependency_seen },
+        .{ .circle = .family, .event = .recovery_seen },
+        .{ .circle = .neighbourhood, .event = .achievement },
+        .{ .circle = .neighbourhood, .event = .an_arrest },
+        .{ .circle = .neighbourhood, .event = .a_conviction },
+    };
+    for (reported) |pair| {
+        try std.testing.expect(pair.event.reaches(pair.circle));
+        var standing: Standing = .{};
+        witnessed(&standing, pair.circle, pair.event, 5);
+        try std.testing.expect(standing.in(pair.circle) != fixed.half);
+    }
+}

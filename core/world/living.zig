@@ -600,7 +600,7 @@ pub fn separate(world: *World, person: Id, idx: u32, how: shift_mod.Separation) 
     // Retiring is not losing a job, and has its own entry above.
     if (how != .retired) {
         reputation_mod.witnessed(&world.standing[idx], .workplace, .a_job_lost, 5);
-        reputation_mod.witnessed(&world.standing[idx], .neighbourhood, .a_job_lost, 2);
+        reputation_mod.witnessed(&world.standing[idx], .friends, .a_job_lost, 2);
     }
 
     const kind: timeline_mod.Kind = switch (how) {
