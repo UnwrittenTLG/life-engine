@@ -234,6 +234,8 @@ pub fn schoolTerm(world: *World, person: Id, idx: u32) void {
         const awarded = education.enrolment.toward;
         if (awarded != .none) {
             education.holdings.award(awarded);
+            reputation_mod.witnessed(&world.standing[idx], .family, .graduation, 5);
+            reputation_mod.witnessed(&world.standing[idx], .school, .graduation, 6);
             record(world, person, idx, .graduated, @intFromEnum(awarded), store_mod.nobody);
             world.publish(.{ .kind = .milestone_reached, .person = person, .minute = world.clock.now, .detail = @intFromEnum(awarded) });
         }
@@ -594,6 +596,13 @@ pub fn separate(world: *World, person: Id, idx: u32, how: shift_mod.Separation) 
     // layoff a health event as well as a money one.
     if (world.finance[idx].coverage == .employer) world.finance[idx].coverage = .none;
 
+    // Losing a job is seen where the work was and where somebody lives.
+    // Retiring is not losing a job, and has its own entry above.
+    if (how != .retired) {
+        reputation_mod.witnessed(&world.standing[idx], .workplace, .a_job_lost, 5);
+        reputation_mod.witnessed(&world.standing[idx], .friends, .a_job_lost, 2);
+    }
+
     const kind: timeline_mod.Kind = switch (how) {
         .laid_off, .position_eliminated, .business_closed => .laid_off,
         .dismissed_for_cause, .dismissed_for_attendance => .dismissed,
@@ -717,6 +726,12 @@ pub fn month(world: *World, person: Id, idx: u32) void {
             if (paid == 0) {
                 world.finance[idx].file.missed_payments +|= 1;
                 world.finance[idx].file.delinquency = world.finance[idx].file.delinquency.next();
+                // One missed payment is private. A run of them is not: a
+                // collector calls the people somebody gave as references.
+                if (world.finance[idx].file.missed_payments == 3) {
+                    reputation_mod.witnessed(&world.standing[idx], .family, .a_debt_unpaid, 3);
+                    reputation_mod.witnessed(&world.standing[idx], .neighbourhood, .a_debt_unpaid, 2);
+                }
                 // A missed payment is not yet a burden. The burden is the debt
                 // service actually taking a share of what somebody earns, which
                 // is the thing bankruptcy is about.
@@ -955,6 +970,18 @@ fn hardshipMonth(world: *World, person: Id, idx: u32) void {
                 .last_left = progress.last_left,
                 .months_since_last = progress.months_since_last,
             };
+            // Two of these are public events in themselves: a filing is a
+            // court record and an eviction is one the neighbours watch.
+            switch (candidate) {
+                .bankruptcy => {
+                    reputation_mod.witnessed(&world.standing[idx], .family, .a_bankruptcy, 4);
+                    reputation_mod.witnessed(&world.standing[idx], .neighbourhood, .a_bankruptcy, 3);
+                },
+                .housing_instability, .unsheltered, .living_in_a_vehicle => {
+                    reputation_mod.witnessed(&world.standing[idx], .neighbourhood, .an_eviction, 5);
+                },
+                else => {},
+            }
             record(world, person, idx, .hardship_entered, @intFromEnum(candidate), store_mod.nobody);
             break;
         }
@@ -1849,7 +1876,12 @@ pub fn marriageMonth(world: *World, person: Id, idx: u32) void {
         if (paid < owed) {
             record_of.arrears_cents += owed - paid;
             world.pressures[idx].set(.debt_service_burden);
-            if (record_of.arrears_cents > owed * 3) record_of.enforced = true;
+            if (record_of.arrears_cents > owed * 3 and !record_of.enforced) {
+                record_of.enforced = true;
+                // Enforcement is the point the arrears stop being private: an
+                // order is made and the family on the other side knows.
+                reputation_mod.witnessed(&world.standing[idx], .family, .a_broken_promise, 5);
+            }
         } else if (record_of.arrears_cents > 0) {
             // Paying on time chips at what is behind.
             const toward = world.book.spend(idx, .checking, .debt_service, @divTrunc(record_of.arrears_cents, 24));
