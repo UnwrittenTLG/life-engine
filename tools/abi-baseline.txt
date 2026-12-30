@@ -1,4 +1,4 @@
-version 357
+version 359
 struct abi.abi.WorldDesc 56
 struct abi.abi.BirthDesc 40
 struct abi.abi.TickReport 40
@@ -53,6 +53,8 @@ op life_world_hash
 op life_kinship
 op life_person_relationship
 op life_person_household
+op life_household_members
+op life_role_label
 op life_given_name
 op life_family_name
 op life_stage_label

@@ -78,6 +78,8 @@ pub const abi_functions = [_][]const u8{
     "life_kinship",
     "life_person_relationship",
     "life_person_household",
+    "life_household_members",
+    "life_role_label",
     "life_given_name",
     "life_family_name",
     "life_stage_label",
@@ -999,6 +1001,31 @@ pub export fn life_person_household(world: ?*const World, person: u64, out: ?*Ho
     return .ok;
 }
 
+/// Who else is in this person's household, and what each of them is to it. A
+/// house with family standing in it is no use to a host that cannot name them,
+/// and kinship needs both ids before it can answer. The person asked about is
+/// included, so a caller can find itself without a second call. Writes up to
+/// capacity entries and answers how many there are, which may be more.
+pub export fn life_household_members(world: ?*const World, person: u64, out_people: ?[*]u64, out_roles: ?[*]u8, capacity: u32) u32 {
+    const w = world orelse return 0;
+    const idx = w.people.resolve(person) orelse return 0;
+    const h = w.households.get(w.people.household[idx]) orelse return 0;
+    const room = @min(@as(usize, capacity), h.member_count);
+    if (out_people) |people| {
+        for (0..room) |i| people[i] = h.members[i];
+    }
+    if (out_roles) |roles| {
+        for (0..room) |i| roles[i] = @intFromEnum(h.roles[i]);
+    }
+    return h.member_count;
+}
+
+/// What a member is to the household the member list named.
+pub export fn life_role_label(role: u8) [*:0]const u8 {
+    if (role > @intFromEnum(household_mod.Role.relative)) return cstr("unknown");
+    return cstr(household_mod.Role.label(@enumFromInt(role)));
+}
+
 pub export fn life_given_name(packed_name: u16) [*:0]const u8 {
     return cstr(namestab.givenName(packed_name));
 }
@@ -1791,4 +1818,42 @@ test "the relationship and household views read across the boundary" {
     try testing.expect(house.income_cents > 0);
 
     try testing.expectEqual(@as(u8, @intFromEnum(family.Kinship.parent)), life_kinship(world, person, mother));
+}
+
+test "a household names its members and what each of them is to it" {
+    var desc: WorldDesc = .{ .seed = 1861, .people = 64, .edges = 256, .episodes = 256, .households = 16, .timeline = 256 };
+    var world: *World = undefined;
+    try testing.expectEqual(Status.ok, life_world_create(&desc, &world));
+    defer life_world_destroy(world);
+    var person: u64 = 0;
+    var birth: BirthDesc = .{ .synthesise_parents = 1 };
+    try testing.expectEqual(Status.ok, life_world_begin_life(world, &birth, &person));
+
+    var people: [16]u64 = @splat(0);
+    var roles: [16]u8 = @splat(0);
+    const count = life_household_members(world, person, &people, &roles, people.len);
+    try testing.expect(count >= 3);
+
+    // The person asked about is in their own house, and every id answers.
+    var found_self = false;
+    var parents: u8 = 0;
+    for (0..count) |i| {
+        try testing.expect(people[i] != 0);
+        if (people[i] == person) found_self = true;
+        if (life_kinship(world, person, people[i]) == @intFromEnum(family.Kinship.parent)) parents += 1;
+    }
+    try testing.expect(found_self);
+    try testing.expectEqual(@as(u8, 2), parents);
+
+    // Either array may be null, and the count is the whole count whatever was
+    // written, so a caller can ask how many before it allocates.
+    try testing.expectEqual(count, life_household_members(world, person, null, null, 0));
+    try testing.expectEqual(count, life_household_members(world, person, &people, null, 1));
+
+    // Every role answers, and nothing past the last one does.
+    try testing.expect(!std.mem.eql(u8, std.mem.span(life_role_label(0)), "unknown"));
+    try testing.expect(std.mem.eql(u8, std.mem.span(life_role_label(200)), "unknown"));
+
+    // A person nobody has heard of has no household.
+    try testing.expectEqual(@as(u32, 0), life_household_members(world, 987_654, &people, &roles, people.len));
 }
